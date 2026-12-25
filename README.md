@@ -100,7 +100,9 @@ Commands that don't exist on a given IOS simply record an error in the TXT — c
 
 ## 🖼️ Preview — Interactive 2D Map
 
-> Screenshots generated from a fictitious example scenario (`2` FortiGates HA + `30` Cisco IT/OT switches + `15` VLANs + `36` port-to-port links). **[Open the full interactive example →](docs/NetworkMap_EXAMPLE_IT_OT.html)** (works offline, just open in a browser).
+> **[▶ Live demo on GitHub Pages](https://marceloasl99.github.io/scan-it-ot-network/)** — or open the file directly: [docs/NetworkMap_EXAMPLE_IT_OT.html](docs/NetworkMap_EXAMPLE_IT_OT.html) (works offline, just open in a browser).
+>
+> Screenshots generated from a fictitious example scenario (`2` FortiGates HA + `30` Cisco IT/OT switches + `15` VLANs + `36` port-to-port links).
 
 ### 1. Hierarchical overview — Dark Navy (NOC) theme
 Automatic layers (`Firewalls/Gateways → Core → IT/OT Distribution → IT/OT Access → APs/Endpoints`), zero box overlap and fan-out port/cable anchoring.
