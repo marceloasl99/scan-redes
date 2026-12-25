@@ -3,17 +3,57 @@
 ================================================================================
  Como usar:
   1. Acesse o FortiGate via SSH ou console (FortiOS CLI).
-  2. Copie os comandos de cada secao e cole um a um. Os comandos das secoes
-     1 a 14 sao somente-leitura ('get'/'show'/'diagnose' sem 'debug'/'test').
-  3. Para exportar a saida sem alterar nenhuma configuracao do FortiGate:
-       - Via SSH:    ssh usuario@fortigate "get system status" > saida.txt
-       - Via PuTTY/terminal: ative o logging de sessao no cliente antes de rodar.
-       - No pager (--More--): pressione ESPACO para avancar ou 'q' para sair.
-  4. NAO execute comandos 'config', 'set', 'delete' ou 'diagnose debug' com
-     permissao read-only (nem em firewall de producao).
+  2. Ative "Session logging" no seu cliente SSH (PuTTY / Windows Terminal) antes
+     de colar os comandos, para salvar toda a saida sem alterar nenhuma
+     configuracao no equipamento.
+  3. Copie TODO o bloco abaixo da linha "COMANDOS" e cole no CLI.
+     Todos os comandos desse bloco sao somente-leitura ('get'/'show'/'diagnose'
+     sem 'debug' nem 'test') e nao contem comentarios nem placeholders.
+  4. No pager (--More--): pressione ESPACO para avancar ou 'q' para sair.
 
+ Regras de seguranca:
+  - NAO execute comandos 'config', 'set', 'delete' ou 'diagnose debug' com
+    permissao read-only (nem em firewall de producao).
+  - NAO use 'config system console / set output standard / end' — isso ALTERA
+    a configuracao do FortiGate.
+  - Alternativa via SSH (sem tocar na config):
+      ssh usuario@IP_FORTIGATE "get system status" > fortigate_status.txt
+
+ Comandos com parametros ou interativos (executar separadamente, se necessario):
+  - Substitua <nome-da-interface> (ex: port1):
+      diagnose hardware deviceinfo nic <nome-da-interface>
+      get system interface <nome-da-interface>
+      get system interface <nome-da-interface> ip
+  - Substitua <vrf> (ex: root):
+      get router info routing-table <vrf>
+  - Interativos (pressione 'q' para sair — nao incluidos no bloco abaixo para
+    nao interromper a colagem):
+      diagnose sys top 2 10 1
+      diagnose sys top 10 sort-by cpu
+      diagnose sys top 10 sort-by mem
+
+ Secoes cobertas no bloco de comandos (em ordem):
+  1. Identidade, versao e status
+  2. Interfaces, IPs e VLANs
+  3. Rotas, BGP e OSPF
+  4. DHCP, DNS e NTP
+  5. Objetos de politica (enderecos, servicos, grupos, VIPs, IP pools)
+  6. Politicas de firewall e NAT
+  7. VPN (IPsec e SSL)
+  8. Usuarios, autenticacao e administradores
+  9. Alarmes, logs e monitoramento
+  10. Alta disponibilidade e Fabric
+  11. Wireless (se aplicavel)
+  12. DNS Filtering / Web Filter / App Control / IPS (se licenciado)
+  13. SSL Inspection / Antivirus / Web Proxy (se licenciado)
+  14. Diagnostico geral (leitura)
+
+ Opcional - backup completo (NAO e read-only basico):
+  - Requer permissao de backup/admin. Com usuario read-only, pule esta opcao.
+  - Se autorizado, prefira a GUI (System > Config > Backup) em vez de informar
+    senha FTP/SFTP/SCP em linha de comando.
 ================================================================================
- 1. IDENTIDADE, VERSAO E STATUS
+ COMANDOS
 ================================================================================
 get system status
 get system status fabric
@@ -22,24 +62,12 @@ get hardware midplane
 diagnose hardware sysinfo all
 get system ha status
 show full system ha
-
-================================================================================
- 2. INTERFACES, IPs E VLANs
-================================================================================
 get system interface
 show full system interface
 get system interface physical
-diagnose hardware deviceinfo nic <nome-da-interface>      # ex: port1
 diagnose netlink interface list
-get system interface <nome-da-interface>                  # ex: port1
-get system interface <nome-da-interface> ip
 diagnose ip address list
-
-================================================================================
- 3. ROTAS, BGP E PROTOCOLOS DE ROTEAMENTO
-================================================================================
 get router info routing-table all
-get router info routing-table <vrf>                        # ex: root
 diagnose ip router info routing-table all
 diagnose ip router bgp all
 diagnose ip router bgp neighbors all
@@ -49,10 +77,6 @@ get router ospf
 get router bgp
 show full router ospf
 show full router bgp
-
-================================================================================
- 4. DHCP, DNS E NTP
-================================================================================
 get system dns
 show full system dns
 get system dns database
@@ -65,10 +89,6 @@ get firewall dhcp server
 get firewall dhcp relay
 show full firewall dhcp server
 show full firewall dhcp relay
-
-================================================================================
- 5. OBJETOS DE POLITICA (enderecos, servicos, grupos)
-================================================================================
 get firewall address
 show full firewall address
 get firewall addrgrp
@@ -82,10 +102,6 @@ get firewall ippool
 show full firewall ippool
 get firewall internet-service-list
 show full firewall internet-service-list
-
-================================================================================
- 6. POLITICAS DE FIREWALL E NAT
-================================================================================
 get firewall policy
 show full firewall policy
 get firewall policy6
@@ -93,10 +109,6 @@ show full firewall policy6
 diagnose firewall proute list
 diagnose firewall ippool list
 diagnose firewall vip list
-
-================================================================================
- 7. VPN (IPsec e SSL)
-================================================================================
 get vpn ipsec phase1-interface
 get vpn ipsec phase2-interface
 show full vpn ipsec phase1-interface
@@ -106,10 +118,6 @@ diagnose vpn tunnel list brief
 get vpn ssl settings
 get vpn ssl web portal
 show full vpn ssl web portal
-
-================================================================================
- 8. USUARIOS, AUTENTICACAO E ADMINISTRADORES
-================================================================================
 get system admin
 show full system admin
 get user local
@@ -117,10 +125,6 @@ get user group
 get user radius
 get user ldap
 show full user local
-
-================================================================================
- 9. ALARMES, LOGS E MONITORAMENTO
-================================================================================
 get log setting
 show full log setting
 get log fortianalyzer setting
@@ -131,21 +135,12 @@ show full system alert-email
 get system performance status
 get system performance
 show system performance
-
-================================================================================
- 10. ALTA DISPONIBILIDADE E FABRIC
-================================================================================
 get system ha
-show full system ha
 diagnose sys ha status
 diagnose sys ha config-check
 get system central-management
 get system automation-stitch
 show full system central-management
-
-================================================================================
- 11. WIRELESS (se aplicavel)
-================================================================================
 get wireless-controller setting
 get wireless-controller vap
 get wireless-controller wids-profile
@@ -153,10 +148,6 @@ get wireless-controller wids-aps-db
 get system wireless-controller
 get user-device
 get endpoint-control profile
-
-================================================================================
- 12. DNS FILTERING / WEB FILTER / APP CONTROL (se licenciado)
-================================================================================
 get dnsfilter profile
 get webfilter profile
 get application list
@@ -165,42 +156,13 @@ show full application list
 get ips sensor
 get ips sensor entries
 show full ips sensor
-
-================================================================================
- 13. SSL INSPECTION / AV / WEB PROXY (se licenciado)
-================================================================================
 get ssl profile
 get antivirus profile
 get web-proxy profile
 show full ssl profile
 show full antivirus profile
-
-================================================================================
- 14. DIAGNOSTICO GERAL (estado em tempo real - leitura)
-================================================================================
-diagnose sys top 2 10 1                                   # 1 iteracao (se suportado); senao use 'q' para sair
-diagnose sys top 10 sort-by cpu                           # interativo: pressione 'q' para sair
-diagnose sys top 10 sort-by mem                           # interativo: pressione 'q' para sair
 diagnose hardware deviceinfo nic all
 diagnose netlink arp list
 diagnose netlink neighbor list
 diagnose ip rtcache list
 diagnose ip frags
-
-================================================================================
- OPCIONAL - BACKUP COMPLETO DE CONFIGURACAO (NAO E READ-ONLY BASICO)
-================================================================================
- Requer permissao de backup/admin. Com usuario read-only, PULE esta secao.
- Se tiver autorizacao, prefira baixar via GUI (System > Config > Backup)
- em vez de informar senha FTP/SFTP/SCP em linha de comando.
-
-================================================================================
- DICAS PARA EXPORTAR NO SSH (SEM ALTERAR CONFIGURACAO)
-================================================================================
- - NAO use 'config system console / set output standard / end' - isso ALTERA
-   a configuracao do FortiGate e e bloqueado em perfil read-only.
- - Alternativa segura (sem tocar na config):
-     ssh usuario@IP_FORTIGATE "get system status" > fortigate_status.txt
- - Ou ative "Session logging" no seu cliente SSH (PuTTY / Windows Terminal)
-   e execute os comandos acima normalmente.
-================================================================================
