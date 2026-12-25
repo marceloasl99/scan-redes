@@ -1,5 +1,36 @@
 # scan-it-ot-network
 
+> Read-only inventory, diagnostics and 2D topology mapping for **industrial and corporate networks (IT/OT)** — Cisco switches and FortiGate firewalls — powered by pure PowerShell.
+
+## Why this project exists
+
+Mapping an industrial site's network is usually a manual, error-prone chore: someone has to SSH into dozens of switches one by one, copy-paste `show` commands, and then redraw the topology by hand in Visio or on a whiteboard. On OT environments that work is even more sensitive — every session must be strictly read-only, auditable, and must not install anything on the machine it runs on (jump hosts are often locked down by policy and monitored by EDR).
+
+`scan-it-ot-network` automates the collection part of that job:
+
+- **Discover** which IPs in a defined range are alive and accept SSH logins (ping + login test).
+- **Collect** ~47 read-only `show` commands per switch — VLANs, trunks, EtherChannels, STP, CDP/LLDP neighbors, interfaces, errors, logs, hardware inventory, security and QoS — in parallel, 4 switches at a time.
+- **Report** everything into a single organized `Inventory_<SITE>.txt` per site.
+- **Visualize** the result as an interactive, offline, bilingual 2D topology map (`NetworkMap_<SITE>.html`) with 10 filterable tabs — ready to be handed to Copilot for refinement into a final 3D diagram.
+
+It was built for environments where **you only have read permission**, **you cannot install software**, and **every action must be transparent** — no exploits, no third-party binaries, no obfuscation.
+
+## Languages & platform
+
+| Component | Technology |
+|---|---|
+| Orchestration, SSH engine, parsing | **PowerShell 5.1+** (native on Windows Server 2025 / Windows 10-11) |
+| Password helper | **C#** (`AskPass.cs`, 18 lines) compiled at runtime by `csc.exe` |
+| SSH transport | **OpenSSH `ssh.exe`** — native Microsoft binary, Authenticode-verified |
+| Reports | Plain-text `.txt` / `.csv` + self-contained offline `.html` (zero dependencies, strict CSP) |
+
+**Platforms:** Windows only (by design — it relies on native Windows binaries and stays fully auditable). **Targets:** Cisco IOS/IOS-XE switches, FortiGate firewalls (manual CLI collection).
+
+## License
+
+Released under the **MIT License** — see [LICENSE](LICENSE). Free to use, modify and distribute, including in corporate environments.
+
+---
 
 PowerShell toolkit for **read-only inventory, diagnostics and 2D topology mapping** of industrial and IT networks (IT/OT) across plants/sites, focused on **Cisco** switches and **FortiGate** firewalls.
 
@@ -139,6 +170,7 @@ In [FortiGate-CLI-Commands.txt](FortiGate-CLI-Commands.txt), **all explanatory t
 | [FortiGate-CLI-Commands.txt](FortiGate-CLI-Commands.txt) | 111 pure read-only CLI commands for manual FortiGate collection |
 | [sites/EXAMPLE_A/config.ps1](sites/EXAMPLE_A/config.ps1) | Per-site configuration template |
 | [README-Detailed.md](README-Detailed.md) | Full technical documentation (14 sections: decisions, constraints, architecture, troubleshooting, roadmap) |
+| [LICENSE](LICENSE) | MIT License |
 
 ---
 
