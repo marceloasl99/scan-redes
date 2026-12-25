@@ -111,7 +111,8 @@ Comandos invalidos para um IOS especifico geram erro no log **sem interromper** 
 - **Nova planta:** altere `$Planta` — todos os arquivos de saida usam esse nome
 - **Subconjunto de switches:** na Etapa 2, troque `$IpsAlvo = "TODOS"` por `$IpsAlvo = @("192.168.10.2", "192.168.10.5")`
 - **Mais/menos comandos:** edite o array `$Comandos`
-- **Timeouts:** `$TimeoutSshSeg` (Etapa 1), `$TimeoutComando` e `$DelayEntreSwitches` (Etapa 2)
+- **Timeouts:** no coletor, o timeout por comando e 30s fixo em `Coletar-Rede.ps1` (`$coletaArgs`); nos scripts individuais, `$TimeoutSshSeg` (Etapa 1), `$TimeoutComando` e `$DelayEntreSwitches` (Etapa 2)
+- **Paralelismo:** `$Paralelismo = 4` no topo de `Coletar-Rede.ps1` controla quantos switches sao testados/coletados simultaneamente (runspace pool — vale para scan e coleta)
 
 ### Coleta do FortiGate (manual)
 
@@ -124,9 +125,11 @@ Nao ha automacao — voce executa os comandos de `FortiGate-CLI-Comandos.txt` di
 | `SshOk = False` em todos | Usuario/senha invalidos; `ip ssh` desabilitado; ACL/firewall bloqueando porta 22 |
 | Ping OK mas SSH falha | Verifique `show ip ssh` no switch e logs de autenticacao |
 | Erro de modulo Posh-SSH | `Install-Module Posh-SSH -Scope CurrentUser` e aceite o prompt de repositorio NuGet |
-| Bloco de dispositivo veio vazio | Timeout — aumente `$TimeoutComando` ou verifique latencia |
-| Comandos com erro no `.txt` | IOS diferente — ajuste a lista `$Comandos` |
-| Senha pedida duas vezes | Normal: uma na Etapa 1 e outra na Etapa 2 (nao fica salva por seguranca) |
+| `Runspace falhou para 'x.x.x.x'` | Falha interna no worker paralelo — veja a mensagem de erro; geralmente sessao SSH caiu |
+| Switch coleta mas vem vazio/parcial | Comandos invalidos naquele IOS — ajuste `$Comandos` no `config.ps1` ou `$ComandosPadrao` |
+| `Bloco de dispositivo veio vazio` | Timeout — aumente o timeout no script |
+| Senha pedida duas vezes (fluxo individual) | Normal: uma na Etapa 1 e outra na Etapa 2 (nao fica salva por seguranca) |
+| No coletor, senha pedida 1x | Correto — vale para todas as filiais |
 
 ### Roadmap / ideias
 
