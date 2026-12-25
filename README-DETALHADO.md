@@ -84,7 +84,7 @@ util para testar uma filial isolada.
 | `AskPass.exe` | **Gerado** mediante confirmacao (gitignored); executavel local NAO assinado, compilado pelo `csc.exe` Microsoft |
 | `Scan-Switches.ps1` | Etapa 1 individual: ping + handshake SSH por IP → CSV |
 | `Collect-SwitchInfo.ps1` | Etapa 2 individual: coleta sequencial (allowlist read-only) → TXT + HTML in-process |
-| `Gerar-MapaHtml.ps1` | Parseia o TXT e gera o HTML 2D na pasta da filial (`-OutputDir`), com `HtmlEncode` completo e CSP restritiva |
+| `Gerar-MapaHtml.ps1` | Parseia o TXT e gera o HTML 2D interativo offline e **bilingue (PT-BR / EN)** na pasta da filial (`-OutputDir`, `-Lang pt\|en`) com 10 abas (Visao Geral/SVG CDP+LLDP, Topologia/Caminhos/STP, VLANs, Trunks/EtherChannel, Portas, Erros/Alertas, Logs 0-7, IPs/ARP/Seguranca, Inventario HW, Dados Brutos `show`), filtros em tempo real, `HtmlEncode` completo e CSP sem acesso externo |
 | `FortiGate-CLI-Comandos.txt` | Comandos CLI somente-leitura do FortiGate para coleta **manual** (sem `config`/`debug`) |
 | `known_hosts` | **Gerado** localmente em cada pasta de filial (gitignored); evita alterar `%USERPROFILE%\.ssh\known_hosts` |
 | `filiais\<NOME>\config.ps1` | Config por filial: `$Planta`, `$IpInicio`, `$IpFim`, `$SshPort`, opcionais `$IpsColetar`/`$Comandos` |
@@ -227,7 +227,7 @@ FortiGate (SSH ou console) e exporta as saidas manualmente. O arquivo cobre:
 - Nao altera `%USERPROFILE%\.ssh\known_hosts` (usa `known_hosts` local na pasta da filial) e nao le chaves privadas (`PubkeyAuthentication=no`)
 - Nao altera variaveis de ambiente globais/usuario/maquina no Windows
 - Nao salva senha em arquivo ou log; limpa a senha da memoria em bloco `finally`
-- O HTML gerado inclui Content-Security-Policy restritiva (`default-src 'none'`) e `HtmlEncode` em todos os campos (sem JS, sem recursos externos)
+- O HTML gerado e 100% offline, inclui Content-Security-Policy sem rede (`default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';`), `HtmlEncode` em todos os campos e JS local sem `innerHTML` (apenas troca de abas e filtros)
 - Nao se esconde: nao ha ofuscacao, packing, ou tecnicas de evasao
 
 **O que este projeto FAZ (e e visivel):**

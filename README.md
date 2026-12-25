@@ -57,7 +57,7 @@ powershell -ExecutionPolicy Bypass -File .\Collect-SwitchInfo.ps1 # Etapa 2
 |---|---|---|
 | Etapa 1 | `Switches_Alive_<PLANTA>.csv` | IP, ping OK/FAIL, login SSH OK/FAIL de cada IP do range |
 | Etapa 2 | `Inventario_<PLANTA>.txt` | Todos os comandos `show` de todos os switches, organizados por dispositivo |
-| Etapa 2 (auto) | `MapaRede_<PLANTA>.html` | Mapa 2D semi-pronto: cards por switch, VLANs, alertas, topologia SVG |
+| Etapa 2 (auto) | `MapaRede_<PLANTA>.html` | Relatorio 2D interativo offline e **bilingue (PT-BR / EN)** com 10 abas filtraveis (Topologia SVG CDP/LLDP, Caminhos/Rotas/STP, VLANs, Trunks/EtherChannel, Portas, Erros/Alertas, Logs, IPs/ARP/Seguranca, Inventario HW e Dados Brutos `show`) |
 | Manual | FortiGate `.txt` / `.conf` | Saida dos comandos de `FortiGate-CLI-Comandos.txt` |
 
 ### Proximo passo (fora do script)
@@ -83,7 +83,7 @@ Etapa 1                          Etapa 2                         Pos-processamen
 |---|---|
 | `Scan-Switches.ps1` | Varre o range de IPs: ping (ICMP) + teste de login SSH usuario/senha. Gera `Switches_Alive_<PLANTA>.csv` |
 | `Collect-SwitchInfo.ps1` | Conecta via SSH em cada switch vivo e executa ~45 comandos `show` somente-leitura. Consolida em `Inventario_<PLANTA>.txt` e chama o gerador de HTML |
-| `Gerar-MapaHtml.ps1` | Le o `.txt` e gera `MapaRede_<PLANTA>.html` com cards por dispositivo, contagem de VLANs, alertas de log e SVG 2D de topologia |
+| `Gerar-MapaHtml.ps1` | Le o `.txt` e gera `MapaRede_<PLANTA>.html` offline e bilingue (`PT-BR` / `EN`, parametro opcional `-Lang pt\|en`) com 10 abas e filtros por switch, severidade, status, erros, logs, VLANs, trunks, caminhos/rotas, ARP e dados brutos `show` |
 | `FortiGate-CLI-Comandos.txt` | Lista de comandos CLI do FortiGate para coleta manual (usuario/senha no proprio equipamento) |
 
 ### Pre-requisitos
