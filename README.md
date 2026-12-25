@@ -1,4 +1,5 @@
-# scan-redes
+# scan-it-ot-network
+
 
 PowerShell toolkit for **read-only inventory, diagnostics and 2D topology mapping** of industrial and IT networks (IT/OT) across plants/sites, focused on **Cisco** switches and **FortiGate** firewalls.
 
