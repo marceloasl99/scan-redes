@@ -114,39 +114,18 @@ $DelayEntreSwitches = 1
 
 $ErrorActionPreference = "Stop"
 $PastaSaida = $PSScriptRoot
-$LibPath    = Join-Path $PastaSaida "lib"
 $ArquivoTxt = Join-Path $PastaSaida "Inventario_$Planta.txt"
 $CsvEntrada = Join-Path $PastaSaida "Switches_Alive_$Planta.csv"
 
-# --- Carrega DLLs do SSH.NET ---
-foreach ($d in 'Microsoft.Bcl.AsyncInterfaces.dll','System.Formats.Asn1.dll',
-               'BouncyCastle.Cryptography.dll','Renci.SshNet.dll') {
-    $p = Join-Path $LibPath $d
-    if (-not (Test-Path $p)) { Write-Host "ERRO: $d nao encontrada em $LibPath" -ForegroundColor Red; exit 1 }
-    try { Add-Type -Path $p -ErrorAction Stop } catch {}
-}
+. (Join-Path $PastaSaida 'SshHelper.ps1')
+$SshExe     = Get-SshExePath
+$AskPassExe = Initialize-AskPass $PastaSaida
 
 # --- Pede a senha UMA vez ---
 $secPass = Read-Host "Senha SSH de '$SshUser'" -AsSecureString
 $BSTR = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secPass)
 $SshPass = [Runtime.InteropServices.Marshal]::PtrToStringAuto($BSTR)
 [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($BSTR)
-
-# Abre conexao SSH e retorna SshClient (ou lanca excecao)
-function Connect-SshSwitch([string]$Ip) {
-    $pwd = New-Object Renci.SshNet.PasswordAuthenticationMethod($SshUser, $SshPass)
-    $kbd = New-Object Renci.SshNet.KeyboardInteractiveAuthenticationMethod($SshUser)
-    $script:__SshNetPass = $SshPass
-    $kbd.add_AuthenticationPrompt({
-        param($sender, $e)
-        foreach ($p in $e.Prompts) { $p.Response = $script:__SshNetPass }
-    })
-    $info = New-Object Renci.SshNet.ConnectionInfo($Ip, $SshPort, $SshUser, @($pwd, $kbd))
-    $info.Timeout = [TimeSpan]::FromSeconds(10)
-    $client = New-Object Renci.SshNet.SshClient($info)
-    $client.Connect()
-    return $client
-}
 
 if (-not (Test-Path $CsvEntrada)) {
     Write-Host "ERRO: $CsvEntrada nao encontrado." -ForegroundColor Red
@@ -200,39 +179,23 @@ foreach ($dev in $alvos) {
 --------------------------------------------------------------------------------
 "@
 
-    $client = $null
-    try {
-        $client = Connect-SshSwitch $ip
-
-        # Desativa o pager do IOS para nao travar esperando '----- More -----'
+    $comandosOk = 0
+    $comandosFalha = 0
+    foreach ($cmd in $Comandos) {
         try {
-            $c0 = $client.CreateCommand("terminal length 0")
-            [void]$c0.Execute()
-        } catch {}
-
-        $comandosOk = 0
-        $comandosFalha = 0
-        foreach ($cmd in $Comandos) {
-            try {
-                $c = $client.CreateCommand($cmd)
-                $out = $c.Execute()
-                $bloco += "`n### $cmd`n" + ($out | Out-String)
-                $comandosOk++
-            } catch {
-                $bloco += "`n### $cmd`n[ERRO ao executar: $($_.Exception.Message)]`n"
-                $comandosFalha++
-            }
+            $r = Invoke-SshCommand -Ip $ip -User $SshUser -Pass $SshPass -Port $SshPort `
+                 -Command $cmd -TimeoutSec $TimeoutComando -AskPassExe $AskPassExe -SshExe $SshExe
+            $bloco += "`n### $cmd`n" + $r.Output
+            if ($r.TimedOut) { $bloco += "`n[ERRO: timeout de ${TimeoutComando}s]`n"; $comandosFalha++ }
+            $comandosOk++
+        } catch {
+            $bloco += "`n### $cmd`n[ERRO ao executar: $($_.Exception.Message)]`n"
+            $comandosFalha++
         }
-
-        Write-Host " OK ($comandosOk comandos, $comandosFalha falhas)" -ForegroundColor Green
-        if ($comandosFalha -gt 0) { $falhas += "$ip : $comandosFalha comando(s) com erro" }
-    } catch {
-        $bloco += "`n[ERRO] Falha ao conectar/executar: $($_.Exception.Message)`n"
-        $falhas += "$ip : $($_.Exception.Message)"
-        Write-Host " FALHOU" -ForegroundColor Red
-    } finally {
-        if ($client) { try { $client.Disconnect() } catch {} }
     }
+
+    Write-Host " OK ($comandosOk comandos, $comandosFalha falhas)" -ForegroundColor Green
+    if ($comandosFalha -gt 0) { $falhas += "$ip : $comandosFalha comando(s) com erro" }
 
     Add-Content -Path $ArquivoTxt -Value $bloco -Encoding UTF8
     Start-Sleep -Seconds $DelayEntreSwitches

@@ -1,0 +1,7 @@
+# Artefato gerado em tempo de execucao (compilado pelo csc.exe)
+AskPass.exe
+
+# Saidas de execucao
+Switches_Alive_*.csv
+Inventario_*.txt
+MapaRede_*.html

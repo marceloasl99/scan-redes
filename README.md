@@ -16,20 +16,19 @@ Copie a pasta do projeto para o computador uma unica vez. Estrutura:
 scan-redes\
   Rodar-Coleta.bat      <- duplo-clique aqui
   Coletar-Rede.ps1
+  SshHelper.ps1         <- funcoes SSH (nao apagar)
+  AskPass.cs            <- fonte do helper de senha (nao apagar)
+  AskPass.exe           <- gerado automaticamente na 1a execucao
   Gerar-MapaHtml.ps1
-  lib\                  <- DLLs SSH.NET (OBRIGATORIO - nao apagar)
-    Renci.SshNet.dll
-    BouncyCastle.Cryptography.dll
-    Microsoft.Bcl.AsyncInterfaces.dll
-    System.Formats.Asn1.dll
   filiais\
     FILIAL_01\config.ps1   <- uma pasta por filial
     FILIAL_02\config.ps1
 ```
 
 ```powershell
-# 1) NAO precisa instalar NADA - o SSH e feito via DLLs na pasta lib\
-#    (SSH.NET/Renci.SshNet - autentica por senha e keyboard-interactive)
+# 1) NAO precisa instalar NADA - o SSH usa o ssh.exe nativo do Windows
+#    (System32\OpenSSH) + AskPass.exe compilado na hora pelo csc.exe
+#    do .NET Framework (binario Microsoft, ja presente no Server 2025)
 
 # 2) Criar uma pasta por filial em .\filiais\, cada uma com um config.ps1
 #    (copie filiais\EXEMPLO_A\config.ps1 e ajuste Planta, IpInicio, IpFim)
@@ -89,9 +88,11 @@ Etapa 1                          Etapa 2                         Pos-processamen
 
 ### Pre-requisitos
 
-- Windows Server 2025 (ou Windows 10/11) com PowerShell 5.1+ e .NET Framework 4.6.2+
-- **Nada precisa ser instalado** — o SSH usa as DLLs do SSH.NET na pasta `lib\` (basta copiar a pasta do projeto para o jump host)
+- Windows Server 2025 (ou Windows 10/11) com PowerShell 5.1+ e .NET Framework
+- **Nada precisa ser instalado** — usa somente binarios Microsoft nativos: `ssh.exe` (OpenSSH inbox) e `csc.exe` (.NET Framework) para compilar o `AskPass.exe` na primeira execucao
+- O `AskPass.exe` e gerado a partir do `AskPass.cs` (15 linhas, codigo aberto no repo) cuja unica funcao e imprimir a senha via variavel de ambiente — auditable por qualquer um
 - A coleta e **100% somente-leitura**: apenas comandos `show`/`display` nos switches e `get` no FortiGate; nenhum comando de configuracao e executado
+- **Visibilidade:** as sessoes SSH aparecem nos logs do switch (`show ip ssh`, `show logging`) e em monitoramento de rede — comportamento esperado de um inventario autorizado
 - Usuario SSH valido nos switches com privilegio de leitura (ideal: privilege 15)
 - `ip ssh` habilitado nos switches e porta 22 liberada na rede
 - Permissao de leitura na rede (trafego passa por firewalls/ACLs)
@@ -130,7 +131,8 @@ Nao ha automacao — voce executa os comandos de `FortiGate-CLI-Comandos.txt` di
 |---|---|
 | `SshOk = False` em todos | Usuario/senha invalidos; `ip ssh` desabilitado; ACL/firewall bloqueando porta 22 |
 | Ping OK mas SSH falha | Verifique `show ip ssh` no switch e logs de autenticacao |
-| `ERRO: Renci.SshNet.dll nao encontrada` | A pasta `lib\` nao foi copiada junto com o projeto — copie-a tambem |
+| `ssh.exe`/`AskPass.exe nao encontrado` | OpenSSH Client ausente no Windows — em Server 2025 ja vem; verifique `C:\Windows\System32\OpenSSH\ssh.exe` |
+| `AskPass.exe` nao compila | `csc.exe` do .NET Framework ausente — improvavel no Server 2025; verifique `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe` |
 | `Runspace falhou para 'x.x.x.x'` | Falha interna no worker paralelo — veja a mensagem de erro; geralmente sessao SSH caiu |
 | Switch coleta mas vem vazio/parcial | Comandos invalidos naquele IOS — ajuste `$Comandos` no `config.ps1` ou `$ComandosPadrao` |
 | Switch "trava" na coleta | Timeout automatico por dispositivo (`$MaxMinPorSwitch`, padrao 20 min) interrompe e segue para o proximo |

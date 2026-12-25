@@ -7,7 +7,8 @@
 
  PRE-REQUISITOS:
   - Windows Server 2025 com PowerShell 5.1+ (nada precisa ser instalado).
-  - As DLLs do SSH.NET devem estar na pasta .\lib\ (ja vem no projeto).
+  - ssh.exe nativo (System32\OpenSSH) - ja vem no Windows Server.
+  - SshHelper.ps1 e AskPass.cs na mesma pasta deste script.
   - Usuario SSH valido nos switches (senha sera pedida UMA vez na execucao).
 
  RESULTADO:
@@ -36,44 +37,23 @@ $SshPort   = 22
 
 # Parametros do scan
 $TimeoutPingMs = 500        # timeout de cada ping em ms
-$TimeoutSshSeg = 8          # timeout de conexao SSH em segundos
+$TimeoutSshSeg = 10         # timeout de conexao SSH em segundos
 
 # ============================ FIM DA CONFIGURACAO ==============================
 
 $ErrorActionPreference = "Stop"
 $PastaSaida = $PSScriptRoot
-$LibPath    = Join-Path $PastaSaida "lib"
 $ArquivoCsv = Join-Path $PastaSaida "Switches_Alive_$Planta.csv"
 
-# --- Carrega DLLs do SSH.NET ---
-foreach ($d in 'Microsoft.Bcl.AsyncInterfaces.dll','System.Formats.Asn1.dll',
-               'BouncyCastle.Cryptography.dll','Renci.SshNet.dll') {
-    $p = Join-Path $LibPath $d
-    if (-not (Test-Path $p)) { Write-Host "ERRO: $d nao encontrada em $LibPath" -ForegroundColor Red; exit 1 }
-    try { Add-Type -Path $p -ErrorAction Stop } catch {}
-}
+. (Join-Path $PastaSaida 'SshHelper.ps1')
+$SshExe     = Get-SshExePath
+$AskPassExe = Initialize-AskPass $PastaSaida
 
 # --- Pede a senha UMA vez ---
 $secPass = Read-Host "Senha SSH de '$SshUser'" -AsSecureString
 $BSTR = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secPass)
 $SshPass = [Runtime.InteropServices.Marshal]::PtrToStringAuto($BSTR)
 [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($BSTR)
-
-# Abre conexao SSH e retorna SshClient (ou lanca excecao)
-function Connect-SshSwitch([string]$Ip) {
-    $pwd = New-Object Renci.SshNet.PasswordAuthenticationMethod($SshUser, $SshPass)
-    $kbd = New-Object Renci.SshNet.KeyboardInteractiveAuthenticationMethod($SshUser)
-    $script:__SshNetPass = $SshPass
-    $kbd.add_AuthenticationPrompt({
-        param($sender, $e)
-        foreach ($p in $e.Prompts) { $p.Response = $script:__SshNetPass }
-    })
-    $info = New-Object Renci.SshNet.ConnectionInfo($Ip, $SshPort, $SshUser, @($pwd, $kbd))
-    $info.Timeout = [TimeSpan]::FromSeconds($TimeoutSshSeg)
-    $client = New-Object Renci.SshNet.SshClient($info)
-    $client.Connect()
-    return $client
-}
 
 # Converte range de IPs para lista
 function ConvertFrom-IpRange([string]$Inicio, [string]$Fim) {
@@ -98,16 +78,15 @@ function Test-PingHost([string]$Ip) {
     }
 }
 
-# Testa login SSH: abre sessao, autentica usuario/senha e aceita a chave do host
+# Testa login SSH executando 'exit'
 function Test-SshHandshake([string]$Ip) {
-    $client = $null
     try {
-        $client = Connect-SshSwitch $Ip
-        return @{ SshOk = $true; Detalhe = "login OK" }
+        $r = Invoke-SshCommand -Ip $Ip -User $SshUser -Pass $SshPass -Port $SshPort `
+             -Command 'exit' -TimeoutSec $TimeoutSshSeg -AskPassExe $AskPassExe -SshExe $SshExe
+        if ($r.ExitCode -eq 0) { return @{ SshOk = $true; Detalhe = "login OK" } }
+        return @{ SshOk = $false; Detalhe = "ssh exit $($r.ExitCode): $($r.Output.Trim())" }
     } catch {
         return @{ SshOk = $false; Detalhe = $_.Exception.Message }
-    } finally {
-        if ($client) { try { $client.Disconnect() } catch {} }
     }
 }
 
