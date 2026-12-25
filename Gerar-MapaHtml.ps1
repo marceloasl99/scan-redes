@@ -37,9 +37,12 @@ $txt = Get-Content $TxtPath -Raw -Encoding UTF8
 # Cada bloco comeca com " DISPOSITIVO n DE m" seguido de " IP        : x.x.x.x"
 $blocos = [regex]::Matches($txt, "(?ms)^ DISPOSITIVO\s+\d+\s+DE\s+\d+.*?(?=^ DISPOSITIVO\s+\d+\s+DE\s+\d+|\z)")
 
-$dispositivos = foreach ($b in $blocos) {
+$dispositivos = @()
+$devIndex = 0
+foreach ($b in $blocos) {
+    $devIndex++
     $bloco = $b.Value
-    $ip       = if ($bloco -match "IP\s+:\s+([\d\.]+)") { $Matches[1] } else { "?" }
+    $ip       = if ($bloco -match "IP\s*:\s*([\d\.]+)") { $Matches[1] } else { "?" }
     $sshOk    = if ($bloco -match "SshOk\s+:\s+(\w+)") { $Matches[1] } else { "?" }
 
     # hostname: tenta 'hostname' do show version ou prompt 'Switch>'
@@ -51,7 +54,7 @@ $dispositivos = foreach ($b in $blocos) {
     # versao
     $versao = ""
     if ($bloco -match "(?i)(Cisco IOS Software.*?)(`r?`n)") { $versao = ($Matches[1] -split "`n")[0].Trim() }
-    if ($bloco -match "(?i)System image file is \"([^\"]+)\"") { $versao = $Matches[1] }
+    if ($bloco -match '(?i)System image file is "([^"]+)"') { $versao = $Matches[1] }
 
     # uptime
     $uptime = ""
@@ -75,8 +78,8 @@ $dispositivos = foreach ($b in $blocos) {
             Where-Object { $bloco -match [regex]::Escape($_) }
     }
 
-    [PSCustomObject]@{
-        Index      = $blocos.IndexOf($b) + 1
+    $dispositivos += [PSCustomObject]@{
+        Index      = $devIndex
         Ip         = $ip
         Hostname   = $hostname
         Versao     = $versao

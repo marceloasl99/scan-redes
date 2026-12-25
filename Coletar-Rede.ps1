@@ -87,15 +87,28 @@ function Invoke-EmParalelo {
     foreach ($item in $Itens) {
         $ps = [powershell]::Create()
         $ps.RunspacePool = $pool
-        [void]$ps.AddScript($ScriptBlock).AddArgument($item).AddArguments($ArgsExtras)
-        $running += [pscustomobject]@{ Pipe = $ps; Handle = $ps.BeginInvoke() }
+        # AddScript retorna PowerShell; AddArgument(s) retornam void -> chamadas separadas
+        [void]$ps.AddScript($ScriptBlock)
+        [void]$ps.AddArgument($item)
+        foreach ($a in $ArgsExtras) { [void]$ps.AddArgument($a) }
+        $running += [pscustomobject]@{ Pipe = $ps; Handle = $ps.BeginInvoke(); Item = $item }
     }
 
     $resultados = foreach ($r in $running) {
-        $saida = $r.Pipe.EndInvoke($r.Handle)
-        $r.Pipe.Dispose()
-        # EndInvoke retorna colecao; achata
-        foreach ($s in $saida) { $s }
+        try {
+            $saida = $r.Pipe.EndInvoke($r.Handle)
+            # EndInvoke retorna colecao; achata preservando a ordem de submissao
+            foreach ($s in @($saida)) { if ($null -ne $s) { $s } }
+        } catch {
+            Write-Warning "Runspace falhou para '$($r.Item)': $($_.Exception.Message)"
+            # Objeto de erro compativel com os dois formatos (scan e coleta)
+            [pscustomobject]@{
+                Ip=$r.Item; Ping="ERRO"; SshOk=$false; SshDetalhe="runspace error"
+                Ok=$false; Bloco=""; Erro=$_.Exception.Message
+            }
+        } finally {
+            $r.Pipe.Dispose()
+        }
     }
     $pool.Close()
     $pool.Dispose()
@@ -270,4 +283,6 @@ foreach ($filial in $filiais) {
 
 Write-Host ""
 Write-Host "=== TODAS AS FILIAIS PROCESSADAS ===" -ForegroundColor Green
+# Descarta credencial da memoria
+$SshPass = $null; $secPass = $null
 Write-Host "Credencial em memoria descartada. Ate logo!" -ForegroundColor Cyan
