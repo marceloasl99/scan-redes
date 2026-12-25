@@ -8,22 +8,44 @@ O objetivo e gerar, de forma automatizada e somente-leitura, um relatorio comple
 
 ## Comandos (sequencia de execucao)
 
-Execute nesta ordem, na VM Windows Server onde esta o projeto:
+### Fluxo recomendado: coletor unico (todas as filiais)
+
+Copie a pasta do projeto para o computador uma unica vez. Estrutura:
+
+```
+scan-redes\
+  Rodar-Coleta.bat      <- duplo-clique aqui
+  Coletar-Rede.ps1
+  Gerar-MapaHtml.ps1
+  filiais\
+    FILIAL_01\config.ps1   <- uma pasta por filial
+    FILIAL_02\config.ps1
+```
 
 ```powershell
 # 1) Instalar o modulo Posh-SSH (uma unica vez)
 Install-Module Posh-SSH -Scope CurrentUser
 
-# 2) ETAPA 1 - descobrir switches vivos (ping + teste de login SSH)
-powershell -ExecutionPolicy Bypass -File .\Scan-Switches.ps1
+# 2) Criar uma pasta por filial em .\filiais\, cada uma com um config.ps1
+#    (copie filiais\EXEMPLO_A\config.ps1 e ajuste Planta, IpInicio, IpFim)
 
-# 3) ETAPA 2 - coletar inventario completo (gera .txt e .html)
-powershell -ExecutionPolicy Bypass -File .\Collect-SwitchInfo.ps1
+# 3) Executar o coletor - duplo-clique em Rodar-Coleta.bat
+#    ou manualmente:
+powershell -ExecutionPolicy Bypass -File .\Coletar-Rede.ps1
 ```
 
-> **Antes de rodar:** edite o bloco `CONFIGURACAO` no topo de `Scan-Switches.ps1` e `Collect-SwitchInfo.ps1` — preencha o nome da planta, o range de IPs e o usuario SSH. O `$Planta` deve ser **identico** nos dois scripts.
+O coletor pede **usuario e senha SSH uma unica vez** e processa todas as filiais: scan (ping + login) e coleta dos `show` com **4 switches em paralelo**. Saidas (`Inventario_<PLANTA>.txt`, `MapaRede_<PLANTA>.html`, `Switches_Alive_<PLANTA>.csv`) sao gravadas dentro da pasta de cada filial.
+
+### Fluxo alternativo: scripts individuais por filial
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\Scan-Switches.ps1      # Etapa 1
+powershell -ExecutionPolicy Bypass -File .\Collect-SwitchInfo.ps1 # Etapa 2
+```
+
+> **Antes de rodar:** no fluxo do coletor, configure cada filial em `filiais\<NOME>\config.ps1` (`$Planta`, `$IpInicio`, `$IpFim`, `$SshPort`). Nos scripts individuais, edite o bloco `CONFIGURACAO` — o `$Planta` deve ser identico entre Etapa 1 e 2.
 >
-> Na execucao, o script pede a **senha SSH uma unica vez** — voce digita e ela vale para todos os switches. A senha nao fica salva em arquivo.
+> Na execucao, o script pede a **senha SSH** — no coletor, uma vez para todas as filiais; nos scripts individuais, uma vez por script. A senha nao fica salva em arquivo.
 
 ### O que cada passo gera
 
