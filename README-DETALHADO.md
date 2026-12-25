@@ -84,7 +84,7 @@ util para testar uma filial isolada.
 | `AskPass.exe` | **Gerado** mediante confirmacao (gitignored); executavel local NAO assinado, compilado pelo `csc.exe` Microsoft |
 | `Scan-Switches.ps1` | Etapa 1 individual: ping + handshake SSH por IP → CSV |
 | `Collect-SwitchInfo.ps1` | Etapa 2 individual: coleta sequencial (allowlist read-only) → TXT + HTML in-process |
-| `Gerar-MapaHtml.ps1` | Parseia o TXT e gera o HTML 2D interativo offline e **bilingue (PT-BR / EN)** na pasta da filial (`-OutputDir`, `-Lang pt\|en`) com 10 abas (Visao Geral/SVG CDP+LLDP, Topologia/Caminhos/STP, VLANs, Trunks/EtherChannel, Portas, Erros/Alertas, Logs 0-7, IPs/ARP/Seguranca, Inventario HW, Dados Brutos `show`), filtros em tempo real, `HtmlEncode` completo e CSP sem acesso externo |
+| `Gerar-MapaHtml.ps1` | Parseia o TXT e gera o HTML 2D interativo offline e **bilingue (PT-BR / EN)** na pasta da filial (`-OutputDir`, `-Lang pt\|en`): canvas 2D hierarquico **sem sobreposicao** com **6 temas** (Azul Escuro, Escuro Preto OLED, Escuro Cinza, Escuro Industrial OT, Claro Branco e Claro Cinza Suave), zoom no scroll do mouse centrado no cursor, tooltip flutuante no mouse-over (dados do switch + portas + VLANs), opcao de ocultar o painel direito p/ tela cheia (F11), drag-and-drop lateral, destaque por VLAN, JSON `#topo-data` p/ Copilot e 10 abas filtraveis |
 | `FortiGate-CLI-Comandos.txt` | Comandos CLI somente-leitura do FortiGate para coleta **manual** (sem `config`/`debug`) |
 | `known_hosts` | **Gerado** localmente em cada pasta de filial (gitignored); evita alterar `%USERPROFILE%\.ssh\known_hosts` |
 | `filiais\<NOME>\config.ps1` | Config por filial: `$Planta`, `$IpInicio`, `$IpFim`, `$SshPort`, opcionais `$IpsColetar`/`$Comandos` |

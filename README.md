@@ -1,148 +1,145 @@
 # scan-redes
 
-Ferramenta em PowerShell para **inventario e mapeamento de redes industriais e de TI (IT/OT)** em plantas/filiais, focada em switches **Cisco** e firewalls **FortiGate**.
+Ferramenta em PowerShell para **inventario, diagnostico e mapeamento 2D de redes industriais e de TI (IT/OT)** em plantas/filiais, focada em switches **Cisco** e firewalls **FortiGate**.
 
-O objetivo e gerar, de forma automatizada e somente-leitura, um relatorio completo da rede (texto + mapa HTML 2D semi-pronto) que serve de base para o Copilot refinar em um diagrama 3D final com topologia, VLANs, trunks, IPs e dependencias IT/OT.
+De forma **100% somente-leitura** e **sem instalar nada no Windows**, coleta todas as saidas `show` dos switches e gera:
+- `Switches_Alive_<PLANTA>.csv` — resultado do scan (ping + login SSH por IP)
+- `Inventario_<PLANTA>.txt` — relatorio consolidado organizado por switch
+- `MapaRede_<PLANTA>.html` — **mapa 2D interativo offline e bilingue (`PT-BR | EN`)** com 6 temas, 10 abas filtraveis, tooltip 2x grande no mouse-over e grafo JSON (`#topo-data`) pronto para o **Copilot** refinar em um diagrama 3D final.
 
 ---
 
-## Comandos (sequencia de execucao)
+## Preview do Mapa 2D Interativo
+
+> Screenshots gerados a partir do cenario de exemplo ficticio (`2` FortiGates HA + `30` switches Cisco IT/OT + `15` VLANs + `36` interligacoes porta-a-porta).
+
+### 1. Visao geral hierarquica — Tema Azul Escuro (NOC)
+Camadas automaticas (`Firewalls/Gateways → Core → Distribuicao IT/OT → Acesso IT/OT → APs/Endpoints`), zero sobreposicao entre caixas e cabos/portas distribuidos em leque (`fan-out`).
+
+![Mapa 2D - Tema Azul Escuro NOC](docs/screenshots/01-mapa-2d-navy.png)
+
+### 2. Zoom nas interligacoes (Porta ↔ Porta + VLAN) — Tema Claro Branco
+Cada cabo mostra as duas portas normalizadas (`port1 ↔ Gi1/0/1`, `Te1/1/2 ↔ Te1/1/1`, `Po1`), o modo (`TRUNK`/`ACCESS`), a `Native VLAN` e as VLANs permitidas, com resolvedor anti-sobreposicao de rotulos.
+
+![Mapa 2D - Tema Claro Branco com zoom nas portas e VLANs](docs/screenshots/02-mapa-2d-light.png)
+
+### 3. Tooltip ampliado (2x) no mouse-over — Tema Escuro Preto (OLED)
+Ideal para uso em **Tela Cheia / F11** com o painel direito oculto: basta passear o mouse sobre qualquer switch ou cabo para ler modelo, serial, CPU/memoria, todas as interligacoes e portas locais/alertas.
+
+![Tooltip 2x maior no mouse-over em tema OLED](docs/screenshots/03-tooltip-mouseover.png)
+
+### 4. Aba Erros & Alertas com filtros e severidade
+Consolida automaticamente portas `err-disabled`, contadores de erro > 0 (CRC/FCS/Rcv), STP `Root Inconsistent`, falhas de hardware/ambiente (PSU/temperatura), EtherChannels down e logs Cisco de severidade 0–3.
+
+![Aba Erros e Alertas filtrada](docs/screenshots/04-aba-erros-alertas.png)
+
+---
+
+## Recursos principais do Relatorio HTML (`MapaRede_<PLANTA>.html`)
+
+- **Layout 2D sem sobreposicao:** organizacao hierarquica automatica + anti-colisao geometrica (`enforceNoOverlap`) + ancoras em leque (`fan-out`) + posicionamento exato na curva de Bezier com `resolvePillOverlaps` para portas e VLANs.
+- **Navegacao fluida (foco em F11 / Tela Cheia):**
+  - **Zoom In / Out com o scroll do mouse** ancorado na posicao do cursor (`25%–280%`).
+  - **Pan** arrastando o fundo + **Drag & Drop** individual de qualquer switch/firewall para os lados.
+  - Sliders **`Espaco Lados (X)`** e **`Espaco Vertical (Y)`** para abrir o desenho em tempo real.
+  - Botao **`Ocultar Painel` / `×`** para esconder o menu lateral direito e usar 100% da tela.
+  - Botao **`Tela Cheia`** (API Fullscreen nativa do navegador).
+- **Tooltip 2x maior no mouse-over:** mostra dados do switch, interligacoes (porta ↔ vizinho + VLANs) e portas locais/erros sem precisar abrir paineis.
+- **Destaque de caminho por VLAN e filtro por zona:** filtre `IT`, `OT`, `Core/FW` ou destaque todas as caixas e cabos onde uma VLAN especifica trafega.
+- **6 temas completos** (adaptando pagina, fundo do mapa, caixas SVG, badges e tooltip):
+  `Azul Escuro (NOC)` · `Escuro Preto (OLED)` · `Escuro Cinza (Grafite)` · `Escuro Industrial (OT)` · `Claro Branco` · `Claro Cinza Suave`
+- **Bilingue (`PT-BR | EN`):** troca instantanea de toda a interface pelo seletor no cabecalho (ou parametro `-Lang pt|en`).
+- **10 abas filtraveis:**
+  1. `Mapa 2D & Interligacoes` (Canvas 2D + Inspetor + Matriz Porta-a-Porta + Cards)
+  2. `Caminhos, Rotas & STP` (`show ip route`, `spanning-tree root`, vizinhos CDP/LLDP)
+  3. `VLANs` (mapa consolidado na planta + detalhamento por switch)
+  4. `Trunks & EtherChannel` (4 subtabelas de trunk mescladas + LACP/PAgP)
+  5. `Portas` (`show interfaces status` + `show interfaces description`)
+  6. `Erros & Alertas` (`err-disabled`, CRC/FCS, STP inconsistente, PSU/temp, logs 0–3, SSH)
+  7. `Logs` (severidade Cisco 0–7, facility, deduplicados)
+  8. `IPs, ARP & Seguranca` (SVIs/L3, tabela ARP, SSH, port-security, ACLs, 802.1X, AAA)
+  9. `Inventario & HW` (chassi, modulos e SFPs com PID/VID/SN)
+  10. `Dados Brutos (show)` (todos os blocos coletados, pesquisaveis)
+- **Pronto para o Copilot (3D):** bloco `<script type="application/json" id="topo-data">` embutido com nos, camadas, zonas IT/OT, portas e VLANs.
+
+---
+
+## Como usar (Quickstart)
 
 ### Fluxo recomendado: coletor unico (todas as filiais)
 
-Copie a pasta do projeto para o computador uma unica vez. Estrutura:
-
 ```
 scan-redes\
-  Rodar-Coleta.bat      <- duplo-clique aqui
-  Coletar-Rede.ps1
-  SshHelper.ps1         <- funcoes SSH (nao apagar)
-  AskPass.cs            <- fonte do helper de senha (nao apagar)
-  AskPass.exe           <- gerado automaticamente na 1a execucao
-  Gerar-MapaHtml.ps1
+  Rodar-Coleta.bat          <- duplo-clique aqui
+  Coletar-Rede.ps1          <- orquestrador (login 1x, 4 switches em paralelo)
+  SshHelper.ps1             <- motor SSH nativo + guardrails read-only
+  AskPass.cs                <- fonte do helper de senha (18 linhas, auditavel)
+  AskPass.exe               <- gerado mediante confirmacao (gitignored)
+  Gerar-MapaHtml.ps1        <- gerador do mapa 2D interativo (PT-BR / EN)
+  FortiGate-CLI-Comandos.txt<- 111 comandos CLI puros read-only (manual)
   filiais\
-    FILIAL_01\config.ps1   <- uma pasta por filial
-    FILIAL_02\config.ps1
+    EXEMPLO_A\config.ps1    <- copie esta pasta para cada filial
+    FILIAL_SP\config.ps1
 ```
+
+1. Copie `filiais\EXEMPLO_A\` para `filiais\<NOME_DA_FILIAL>\` e edite `config.ps1` (`$Planta`, `$IpInicio`, `$IpFim`, `$SshPort`; opcionais `$IpsColetar` e `$Comandos`).
+2. De duplo-clique em **`Rodar-Coleta.bat`** (ou rode `powershell -ExecutionPolicy Bypass -File .\Coletar-Rede.ps1`).
+3. Informe usuario (ou pre-defina `$SshUserPadrao` no topo de `Coletar-Rede.ps1`) e senha SSH **uma unica vez**.
+4. Abra `filiais\<NOME>\MapaRede_<PLANTA>.html` no navegador.
+
+### Fluxo alternativo: scripts individuais
 
 ```powershell
-# 1) NAO precisa instalar NADA - o SSH usa o ssh.exe nativo do Windows
-#    (System32\OpenSSH) + AskPass.exe compilado na hora pelo csc.exe
-#    do .NET Framework (binario Microsoft, ja presente no Server 2025)
-
-# 2) Criar uma pasta por filial em .\filiais\, cada uma com um config.ps1
-#    (copie filiais\EXEMPLO_A\config.ps1 e ajuste Planta, IpInicio, IpFim)
-
-# 3) Executar o coletor - duplo-clique em Rodar-Coleta.bat
-#    ou manualmente:
-powershell -ExecutionPolicy Bypass -File .\Coletar-Rede.ps1
+powershell -ExecutionPolicy Bypass -File .\Scan-Switches.ps1       # Etapa 1 -> CSV
+powershell -ExecutionPolicy Bypass -File .\Collect-SwitchInfo.ps1  # Etapa 2 -> TXT + HTML
 ```
 
-O coletor pede **usuario e senha SSH uma unica vez** e processa todas as filiais: scan (ping + login) e coleta dos `show` com **4 switches em paralelo**. Saidas (`Inventario_<PLANTA>.txt`, `MapaRede_<PLANTA>.html`, `Switches_Alive_<PLANTA>.csv`) sao gravadas dentro da pasta de cada filial.
-
-### Fluxo alternativo: scripts individuais por filial
+### Gerar o HTML separadamente (inclusive em ingles)
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\Scan-Switches.ps1      # Etapa 1
-powershell -ExecutionPolicy Bypass -File .\Collect-SwitchInfo.ps1 # Etapa 2
+powershell -File .\Gerar-MapaHtml.ps1 -Planta "MATRIZ" -TxtPath ".\filiais\MATRIZ\Inventario_MATRIZ.txt" -Lang pt
+powershell -File .\Gerar-MapaHtml.ps1 -Planta "MATRIZ" -TxtPath ".\filiais\MATRIZ\Inventario_MATRIZ.txt" -Lang en
 ```
-
-> **Antes de rodar:** no fluxo do coletor, configure cada filial em `filiais\<NOME>\config.ps1` (`$Planta`, `$IpInicio`, `$IpFim`, `$SshPort`). Nos scripts individuais, edite o bloco `CONFIGURACAO` — o `$Planta` deve ser identico entre Etapa 1 e 2.
->
-> Na execucao, o script pede a **senha SSH** — no coletor, uma vez para todas as filiais; nos scripts individuais, uma vez por script. A senha nao fica salva em arquivo.
-
-### O que cada passo gera
-
-| Passo | Arquivo gerado | Conteudo |
-|---|---|---|
-| Etapa 1 | `Switches_Alive_<PLANTA>.csv` | IP, ping OK/FAIL, login SSH OK/FAIL de cada IP do range |
-| Etapa 2 | `Inventario_<PLANTA>.txt` | Todos os comandos `show` de todos os switches, organizados por dispositivo |
-| Etapa 2 (auto) | `MapaRede_<PLANTA>.html` | Relatorio 2D interativo offline e **bilingue (PT-BR / EN)** com 10 abas filtraveis (Topologia SVG CDP/LLDP, Caminhos/Rotas/STP, VLANs, Trunks/EtherChannel, Portas, Erros/Alertas, Logs, IPs/ARP/Seguranca, Inventario HW e Dados Brutos `show`) |
-| Manual | FortiGate `.txt` / `.conf` | Saida dos comandos de `FortiGate-CLI-Comandos.txt` |
-
-### Proximo passo (fora do script)
-
-Envie ao Copilot: `Inventario_<PLANTA>.txt` + `MapaRede_<PLANTA>.html` + saidas do FortiGate e peca para refinar o diagrama 3D com IPs, VLANs e topologia IT/OT.
-
----
-
-## Explicacao detalhada
-
-### Arquitetura
-
-```
-Etapa 1                          Etapa 2                         Pos-processamento
-┌──────────────────┐   CSV    ┌──────────────────────┐   TXT   ┌──────────────────┐
-│ Scan-Switches    │ ──────►  │ Collect-SwitchInfo   │ ─────► │ Gerar-MapaHtml   │
-│ ping + login SSH │ Switches│ ~45 comandos 'show'  │ Invent│ HTML 2D + cards  │
-│ _Alive_<P>.csv   │  _Alive  │ _<P>.txt             │ ario  │ MapaRede_<P>.html│
-└──────────────────┘          └──────────────────────┘        └──────────────────┘
-```
-
-| Arquivo | Funcao |
-|---|---|
-| `Scan-Switches.ps1` | Varre o range de IPs: ping (ICMP) + teste de login SSH usuario/senha. Gera `Switches_Alive_<PLANTA>.csv` |
-| `Collect-SwitchInfo.ps1` | Conecta via SSH em cada switch vivo e executa ~45 comandos `show` somente-leitura. Consolida em `Inventario_<PLANTA>.txt` e chama o gerador de HTML |
-| `Gerar-MapaHtml.ps1` | Le o `.txt` e gera `MapaRede_<PLANTA>.html` offline e bilingue (`PT-BR` / `EN`, parametro opcional `-Lang pt\|en`) com 10 abas e filtros por switch, severidade, status, erros, logs, VLANs, trunks, caminhos/rotas, ARP e dados brutos `show` |
-| `FortiGate-CLI-Comandos.txt` | Lista de comandos CLI do FortiGate para coleta manual (usuario/senha no proprio equipamento) |
-
-### Pre-requisitos
-
-- Windows Server 2025 (ou Windows 10/11) com PowerShell 5.1+ e .NET Framework
-- **Nada precisa ser instalado** — usa somente binarios Microsoft nativos com assinatura verificada: `ssh.exe` (OpenSSH inbox) e `csc.exe` (.NET Framework, mediante confirmacao) para compilar o `AskPass.exe`
-- O `AskPass.exe` (nao assinado) e gerado a partir do `AskPass.cs` (18 linhas, codigo aberto no repo) e tem seu SHA-256 exibido para auditoria/allowlist com SecOps
-- A coleta e **100% somente-leitura**: allowlist estrita bloqueia qualquer comando que nao seja `exit` ou `show ...` sem metacaracteres nos switches; no FortiGate, somente comandos `get`/`show`/`diagnose` de leitura
-- **Isolamento no Windows:** usa `known_hosts` local na pasta da filial (nao toca em `%USERPROFILE%\.ssh\`), desabilita chaves privadas (`PubkeyAuthentication=no`), nao altera variaveis de ambiente globais e limpa a senha em `finally`
-- **Visibilidade / EDR:** nenhum script pode garantir 0 alertas em EDRs corporativos (varredura de IPs, SSH e compilacao via `csc.exe` podem gerar alertas). Alinhe com o SOC/seguranca antes de rodar em producao
-- Usuario SSH valido nos switches com privilegio de leitura
-- `ip ssh` habilitado nos switches e porta 22 liberada na rede
-- Permissao de leitura na rede (trafego passa por firewalls/ACLs)
-
-### O que e coletado de cada switch
-
-Comandos `show` executados (todos somente-leitura):
-
-- **Versao/identidade:** `show version`, `show inventory`, `show boot`, `show license all`, `show redundancy`
-- **VLANs/IPs:** `show vlan brief`, `show vlan`, `show interfaces status`, `show ip interface brief`, `show ip route`, `show ip arp`
-- **Portas/trunks/EtherChannel:** `show interfaces description`, `show interfaces trunk`, `show interfaces switchport`, `show etherchannel summary`, `show lacp neighbor`, `show port-channel summary`
-- **Spanning Tree:** `show spanning-tree summary`, `show spanning-tree detail`, `show spanning-tree inconsistentports`, `show spanning-tree mst configuration`
-- **Topologia (CDP/LLDP):** `show cdp neighbors detail`, `show cdp traffic`, `show lldp neighbors detail`, `show lldp traffic`
-- **Saude/alarmes:** `show logging`, `show logging last 200`, `show environment`, `show environment temperature`, `show memory statistics`, `show processes cpu sorted`, `show processes memory sorted`, `show interfaces counters errors`, `show interfaces counters protocol`, `show platform`, `show diagnostic result`
-- **Seguranca (leitura):** `show ip access-lists`, `show port-security`, `show dot1x summary`, `show aaa sessions`, `show ip ssh`, `show crypto pki certificates`
-- **QoS:** `show mls qos interface`, `show policy-map interface`, `show class-map`, `show policy-map`
-
-Comandos invalidos para um IOS especifico geram erro no log **sem interromper** a coleta. Ajuste a lista `$Comandos` no script conforme seu parque (IOS, NX-OS, IOS-XR).
-
-### Personalizacao para outra rede
-
-- **Novo range de IPs:** altere `$IpInicio`/`$IpFim` (aceita IP inicial e final; para CIDR como `192.168.10.0/24`, expanda a lista antes)
-- **Nova planta:** altere `$Planta` — todos os arquivos de saida usam esse nome
-- **Subconjunto de switches:** na Etapa 2, troque `$IpsAlvo = "TODOS"` por `$IpsAlvo = @("192.168.10.2", "192.168.10.5")`
-- **Mais/menos comandos:** edite o array `$Comandos`
-- **Timeouts:** no coletor, o timeout por comando e 30s fixo em `Coletar-Rede.ps1` (`$coletaArgs`); nos scripts individuais, `$TimeoutSshSeg` (Etapa 1), `$TimeoutComando` e `$DelayEntreSwitches` (Etapa 2)
-- **Paralelismo:** `$Paralelismo = 4` no topo de `Coletar-Rede.ps1` controla quantos switches sao testados/coletados simultaneamente (runspace pool — vale para scan e coleta)
 
 ### Coleta do FortiGate (manual)
 
-Nao ha automacao — voce executa os comandos de `FortiGate-CLI-Comandos.txt` direto no CLI do FortiGate (SSH ou console) e exporta as saidas manualmente. O arquivo inclui secoes somente-leitura de identidade, interfaces, rotas/BGP/OSPF, DHCP/DNS, politicas, VPN, usuarios, logs e diagnostico (sem comandos `config` ou `diagnose debug`).
+Em [FortiGate-CLI-Comandos.txt](FortiGate-CLI-Comandos.txt), **todo o texto explicativo fica no inicio** e, abaixo da linha `COMANDOS`, ha **111 comandos somente-leitura puros** (`get`/`show`/`diagnose`, sem `config`, sem `debug`, sem comentarios ou placeholders) — prontos para copiar e colar no CLI com logging de sessao ativado no cliente SSH.
 
-### Solucao de problemas
+---
 
-| Sintoma | Provavel causa |
+## Seguranca, Somente-Leitura e Isolamento no Windows
+
+- **Nada e instalado** — usa apenas binarios nativos Microsoft (`ssh.exe` e `csc.exe`) com **assinatura Authenticode verificada** (`Test-MicrosoftSigned`).
+- **Somente-leitura nos switches (allowlist estrita):** `Test-ReadOnlyCommand` bloqueia qualquer comando que nao seja exatamente `exit` ou um unico `show ...` sem metacaracteres (`;`, `|`, `&`, `` ` ``, `$`, `>`, `<`, quebras de linha, aspas).
+- **47 comandos `show` padrao** (identidade, VLANs, portas, trunks, EtherChannel, STP root/inconsistent, CDP/LLDP, logs, ambiente, CPU/memoria, erros de interface, ACLs, port-security, 802.1X, AAA, SSH, QoS).
+- **Validacao rigorosa de entradas:** IPv4 valido (`ConvertFrom-IpRange` com trava de 1024 IPs), usuario validado (evita injecao de flags SSH), porta `1–65535`, timeout `1–300` e separador `--`.
+- **Isolamento no Windows:**
+  - Usa `known_hosts` **local na pasta da filial** (nunca altera `%USERPROFILE%\.ssh\known_hosts`).
+  - `PubkeyAuthentication=no` (nunca le chaves privadas do usuario) e `GlobalKnownHostsFile=NUL`.
+  - Nenhuma variavel de ambiente global/usuario/maquina e alterada.
+  - Senha descartada da memoria em bloco `try/finally`.
+- **HTML 100% offline e seguro:** `Content-Security-Policy` bloqueia qualquer conexao externa (`default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';`), `HtmlEncode` em todos os campos, escape seguro no JSON e JS sem `innerHTML`/`outerHTML`/`document.write`/`eval`.
+- **Transparencia sobre EDR / antivirus:** nenhum script pode garantir 0 alertas em todo ambiente corporativo. Se `AskPass.exe` ainda nao existir, o script pede **confirmacao explicita (`S/N`)** antes de rodar `csc.exe` e exibe o **SHA-256** para auditoria/allowlist com o SOC/SecOps.
+
+---
+
+## Arquivos do projeto
+
+| Arquivo | Funcao |
 |---|---|
-| `SshOk = False` em todos | Usuario/senha invalidos; `ip ssh` desabilitado; ACL/firewall bloqueando porta 22 |
-| Ping OK mas SSH falha | Verifique `show ip ssh` no switch e logs de autenticacao |
-| `ssh.exe`/`AskPass.exe nao encontrado` | OpenSSH Client ausente no Windows — em Server 2025 ja vem; verifique `C:\Windows\System32\OpenSSH\ssh.exe` |
-| `AskPass.exe` nao compila | `csc.exe` do .NET Framework ausente — improvavel no Server 2025; verifique `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe` |
-| `Runspace falhou para 'x.x.x.x'` | Falha interna no worker paralelo — veja a mensagem de erro; geralmente sessao SSH caiu |
-| Switch coleta mas vem vazio/parcial | Comandos invalidos naquele IOS — ajuste `$Comandos` no `config.ps1` ou `$ComandosPadrao` |
-| Switch "trava" na coleta | Timeout automatico por dispositivo (`$MaxMinPorSwitch`, padrao 20 min) interrompe e segue para o proximo |
-| Senha pedida duas vezes (fluxo individual) | Normal: uma na Etapa 1 e outra na Etapa 2 (nao fica salva por seguranca) |
-| No coletor, senha pedida 1x | Correto — vale para todas as filiais |
+| [Rodar-Coleta.bat](Rodar-Coleta.bat) | Atalho de duplo-clique que executa o orquestrador |
+| [Coletar-Rede.ps1](Coletar-Rede.ps1) | Orquestrador: loop de filiais, login unico, paralelismo 4, trava 1024 IPs, HTML in-process |
+| [SshHelper.ps1](SshHelper.ps1) | Motor SSH nativo, verificacao de assinatura Microsoft, allowlist read-only e validacoes |
+| [AskPass.cs](AskPass.cs) | Fonte aberta (18 linhas) do helper `SSH_ASKPASS` (apenas imprime `SN_SSH_PASS`) |
+| [Scan-Switches.ps1](Scan-Switches.ps1) | Etapa 1 individual: ping + teste SSH → `Switches_Alive_<PLANTA>.csv` |
+| [Collect-SwitchInfo.ps1](Collect-SwitchInfo.ps1) | Etapa 2 individual: coleta sequencial → `Inventario_<PLANTA>.txt` + HTML |
+| [Gerar-MapaHtml.ps1](Gerar-MapaHtml.ps1) | Gerador do mapa 2D interativo offline (`PT-BR / EN`, 6 temas, 10 abas, tooltip 2x) |
+| [FortiGate-CLI-Comandos.txt](FortiGate-CLI-Comandos.txt) | 111 comandos CLI read-only puros para coleta manual no FortiGate |
+| [filiais/EXEMPLO_A/config.ps1](filiais/EXEMPLO_A/config.ps1) | Modelo de configuracao por filial |
+| [README-DETALHADO.md](README-DETALHADO.md) | Documentacao tecnica completa (14 secoes: decisoes, restricoes, arquitetura, troubleshooting, roadmap) |
 
-### Roadmap / ideias
+---
 
-- Suporte a range em notacao CIDR (`10.0.0.0/24`)
-- Exportacao dos dados para JSON/YAML para alimentar o diagrama 3D
-- Geracao automatica do diagrama 3D (ex.: Three.js / mermaid)
-- Testes em NX-OS / IOS-XR (`show` -> `show interface status`, etc.)
+## Documentacao completa
+
+Para todos os detalhes tecnicos, decisoes arquiteturais (ex.: por que `SSH_ASKPASS` em vez de Posh-SSH/SSH.NET/plink), tabela completa de troubleshooting, limitacoes conhecidas e roadmap, leia **[README-DETALHADO.md](README-DETALHADO.md)**.
