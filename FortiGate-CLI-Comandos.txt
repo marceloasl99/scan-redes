@@ -1,0 +1,216 @@
+================================================================================
+ COMANDOS FORTIGATE CLI - COLETA MANUAL (SOMENTE LEITURA)
+================================================================================
+ Como usar:
+  1. Acesse o FortiGate via SSH ou console (FortiOS CLI).
+  2. Copie os comandos de cada secao e cole um a um (ou em lote, se o seu
+     cliente permitir). Todos sao 'get'/'diagnose'/'show' = somente leitura.
+  3. Para exportar a saida de um comando:
+       - SSH:    ssh admin@fortigate "get system status" > saida.txt
+       - No CLI: get system status        (depois Ctrl+C / 'q' para sair do pager)
+       - Console: anote ou copie o texto exibido
+  4. O comando 'execute backup full-config' (secao FINAL) gera um arquivo
+     .conf completo no proprio FortiGate - baixe via GUI (System > Config >
+     Backup) ou SCP.
+
+================================================================================
+ 1. IDENTIDADE, VERSAO E STATUS
+================================================================================
+get system status
+get system status fabric
+get hardware status
+get hardware midplane
+diagnose hardware sysinfo all
+get system ha status
+show full system ha
+
+================================================================================
+ 2. INTERFACES, IPs E VLANs
+================================================================================
+get system interface
+show full system interface
+get system interface physical
+diagnose hardware deviceinfo nic <nome-da-interface>      # ex: diagnose hardware deviceinfo nic port1
+diagnose netlink interface list
+get system interface <nome-da-interface>                  # ex: get system interface port1
+get system interface <nome-da-interface> ip
+diagnose ip address list
+
+================================================================================
+ 3. ROTAS, BGP E PROTOCOLOS DE ROTEAMENTO
+================================================================================
+get router info routing-table all
+get router info routing-table <vrf>                        # ex: get router info routing-table root
+diagnose ip router info routing-table all
+diagnose ip router bgp all
+diagnose ip router bgp neighbors all
+diagnose ip router ospf neighbor all
+diagnose ip router ospf interface all
+get router ospf
+get router bgp
+show full router ospf
+show full router bgp
+
+================================================================================
+ 4. DHCP, DNS E NTP
+================================================================================
+get system dns
+show full system dns
+get system dns database
+diagnose test application dns 8.8.8.8                    # teste de resolucao
+diagnose dns list
+get system ntp
+show full system ntp
+diagnose date info
+diagnose debug application ntpd -1
+get system dhcp server
+get firewall dhcp server
+get firewall dhcp relay
+show full firewall dhcp server
+show full firewall dhcp relay
+
+================================================================================
+ 5. OBJETOS DE POLITICA (enderecos, servicos, grupos)
+================================================================================
+get firewall address
+show full firewall address
+get firewall addrgrp
+show full firewall addrgrp
+get firewall service custom
+get firewall service group
+show full firewall service custom
+get firewall service
+show full firewall service
+get firewall vip
+get firewall ippool
+show full firewall ippool
+get firewall internet-service-list
+show full firewall internet-service-list
+
+================================================================================
+ 6. POLITICAS DE FIREWALL E NAT
+================================================================================
+get firewall policy
+show full firewall policy
+get firewall policy6
+show full firewall policy6
+diagnose firewall proute list
+diagnose firewall ippool list
+diagnose firewall vip list
+
+================================================================================
+ 7. VPN (IPsec e SSL)
+================================================================================
+get vpn ipsec phase1-interface
+get vpn ipsec phase2-interface
+show full vpn ipsec phase1-interface
+show full vpn ipsec phase2-interface
+diagnose vpn tunnel list
+diagnose vpn tunnel list brief
+get vpn ssl settings
+get vpn ssl web portal
+show full vpn ssl web portal
+
+================================================================================
+ 8. USUARIOS, AUTENTICACAO E ADMINISTRADORES
+================================================================================
+get system admin
+show full system admin
+get user local
+get user group
+get user radius
+get user ldap
+show full user local
+
+================================================================================
+ 9. ALARME, LOGS E MONITORAMENTO
+================================================================================
+get log setting
+show full log setting
+get log fortianalyzer setting
+get system snmp community
+get system event system
+get system alert-email
+show full system alert-email
+get system performance status
+diagnose hardware sysinfo
+get system performance
+show system performance
+
+================================================================================
+10. ALTA DISPONIBILIDADE E FABRIC
+================================================================================
+get system ha
+show full system ha
+diagnose sys ha status
+diagnose sys ha config-check
+get system central-management
+get system automation-stitch
+show full system central-management
+
+================================================================================
+11. WIRELESS (se aplicavel)
+================================================================================
+get wireless-controller setting
+get wireless-controller vap
+get wireless-controller wids-profile
+get wireless-controller wids-aps-db
+get system wireless-controller
+get user-device
+get endpoint-control profile
+
+================================================================================
+12. DNS FILTERING / WEB FILTER / APP CONTROL (se licenciado)
+================================================================================
+get dnsfilter profile
+get webfilter profile
+get application list
+get application group
+show full application list
+get ips sensor
+get ips sensor entries
+show full ips sensor
+
+================================================================================
+13. SSL INSPECTION / AV / WEB PROXY (se licenciado)
+================================================================================
+get ssl profile
+get antivirus profile
+get web-proxy profile
+show full ssl profile
+show full antivirus profile
+
+================================================================================
+14) DIAGNOSTICO GERAL (estado em tempo real)
+================================================================================
+diagnose hardware sysinfo
+diagnose sys top 10
+diagnose sys top 10 sort-by cpu
+diagnose sys top 10 sort-by mem
+diagnose hardware deviceinfo nic all
+diagnose netlink arp list
+diagnose netlink neighbor list
+diagnose ip rtcache list
+diagnose ip frags
+
+================================================================================
+ FINAL - BACKUP COMPLETO DE CONFIGURACAO (opcional, mas recomendado)
+================================================================================
+execute backup full-config to FTP/SFTP/SCPI do seu servidor:
+  execute backup config <servidor-ftp> <usuario> <senha> <arquivo>.conf
+Ou via GUI:  System > Config > Backup
+Depois envie o .conf junto com os .txt dos switches.
+
+================================================================================
+ DICAS PARA EXPORTAR NO SSH
+================================================================================
+- Desative o pager para nao precisar ficar apertando espaco:
+    config system console
+      set output standard
+    end
+- Ou use:  set output standard   (nao salva)
+- Para salvar a sessao inteira de uma vez, dentro do CLI use 'script' se o
+  FortiOS suportar (algumas versoes):  execute script ?
+- Alternativa robusta: conecte via SSH externo e redirecione:
+    ssh -t admin@IP_FORTIGATE "get system status" > fortigate_status.txt
+================================================================================
