@@ -10,11 +10,20 @@
        b) ETAPA 2 - coleta dos comandos 'show' em cada switch (4 por vez)
        c) Gera Inventario_<PLANTA>.txt e MapaRede_<PLANTA>.html na pasta da filial
 
+ SSH: usa a biblioteca SSH.NET (Renci.SshNet.dll) que esta na pasta .\lib\
+      NAO instala nada - basta copiar a pasta do projeto para o jump host.
+      Autenticacao: password + keyboard-interactive (cobre Cisco IOS/AAA).
+
  ESTRUTURA ESPERADA:
-   C:\scan-redes\
+   scan-redes\
      Coletar-Rede.ps1      <- este arquivo
      Rodar-Coleta.bat      <- duplo-clique para executar
      Gerar-MapaHtml.ps1
+     lib\                  <- DLLs SSH.NET (nao apagar)
+       Renci.SshNet.dll
+       BouncyCastle.Cryptography.dll
+       Microsoft.Bcl.AsyncInterfaces.dll
+       System.Formats.Asn1.dll
      filiais\
        FILIAL_01\
          config.ps1        <- planta, range de IPs, porta
@@ -32,7 +41,11 @@
 $ErrorActionPreference = "Stop"
 $PastaRaiz    = $PSScriptRoot
 $PastaFiliais = Join-Path $PastaRaiz "filiais"
-$Paralelismo  = 4   # switches simultaneos na coleta (e no scan SSH)
+$LibPath      = Join-Path $PastaRaiz "lib"
+$Paralelismo  = 4        # switches simultaneos na coleta (e no scan SSH)
+$TimeoutCmd   = 30       # segundos por comando 'show'
+$TimeoutConexao = 10     # segundos para abrir a sessao SSH
+$MaxMinPorSwitch = 20    # timeout maximo por dispositivo na coleta (min)
 
 # ------------------------- COMANDOS COLETADOS (SHOW) -------------------------
 # Comandos somente-leitura executados em cada switch. Ajuste conforme o parque.
@@ -71,14 +84,23 @@ function ConvertFrom-IpRange([string]$Inicio, [string]$Fim) {
     return $ips
 }
 
+# Carrega as DLLs do SSH.NET (idempotente; seguro chamar em cada runspace)
+function Initialize-RenciSsh([string]$Lib) {
+    foreach ($d in 'Microsoft.Bcl.AsyncInterfaces.dll','System.Formats.Asn1.dll',
+                   'BouncyCastle.Cryptography.dll','Renci.SshNet.dll') {
+        $p = Join-Path $Lib $d
+        if (Test-Path $p) { try { Add-Type -Path $p -ErrorAction Stop } catch {} }
+    }
+}
+
 # Executa um scriptblock em paralelo (runspace pool). Retorna saidas na ordem.
-# Uso: Invoke-EmParalelo -Itens @(...) -PoolSize 4 -ScriptBlock $sb -Args @(...extras)
 function Invoke-EmParalelo {
     param(
         [array]$Itens,
         [int]$PoolSize,
         [scriptblock]$ScriptBlock,
-        [array]$ArgsExtras = @()
+        [array]$ArgsExtras = @(),
+        [int]$MaxSegundosPorItem = 1200
     )
     $pool = [runspacefactory]::CreateRunspacePool(1, $PoolSize)
     $pool.Open()
@@ -94,14 +116,27 @@ function Invoke-EmParalelo {
         $running += [pscustomobject]@{ Pipe = $ps; Handle = $ps.BeginInvoke(); Item = $item }
     }
 
+    # Espera com timeout por item: se demorar demais, para o pipeline
+    $deadlines = @{}
+    foreach ($r in $running) { $deadlines[$r.Pipe] = (Get-Date).AddSeconds($MaxSegundosPorItem) }
+    do {
+        $pendentes = $false
+        foreach ($r in $running) {
+            if ($r.Pipe.InvocationStateInfo.State -eq 'Running' -and (Get-Date) -gt $deadlines[$r.Pipe]) {
+                Write-Warning "Timeout de ${MaxSegundosPorItem}s em '$($r.Item)' - interrompendo."
+                try { $r.Pipe.Stop() } catch {}
+            }
+            if ($r.Pipe.InvocationStateInfo.State -eq 'Running') { $pendentes = $true }
+        }
+        if ($pendentes) { Start-Sleep -Milliseconds 500 }
+    } while ($pendentes)
+
     $resultados = foreach ($r in $running) {
         try {
             $saida = $r.Pipe.EndInvoke($r.Handle)
-            # EndInvoke retorna colecao; achata preservando a ordem de submissao
             foreach ($s in @($saida)) { if ($null -ne $s) { $s } }
         } catch {
             Write-Warning "Runspace falhou para '$($r.Item)': $($_.Exception.Message)"
-            # Objeto de erro compativel com os dois formatos (scan e coleta)
             [pscustomobject]@{
                 Ip=$r.Item; Ping="ERRO"; SshOk=$false; SshDetalhe="runspace error"
                 Ok=$false; Bloco=""; Erro=$_.Exception.Message
@@ -115,44 +150,112 @@ function Invoke-EmParalelo {
     return $resultados
 }
 
+# Abre conexao SSH (SSH.NET) - usada dentro dos runspaces
+function Connect-SshSwitch {
+    param($Ip, $User, $Pass, $Port, $TimeoutSec, $Lib)
+    Initialize-RenciSsh $Lib
+    $pwd = New-Object Renci.SshNet.PasswordAuthenticationMethod($User, $Pass)
+    $kbd = New-Object Renci.SshNet.KeyboardInteractiveAuthenticationMethod($User)
+    $script:__SshNetPass = $Pass
+    $kbd.add_AuthenticationPrompt({
+        param($sender, $e)
+        foreach ($p in $e.Prompts) { $p.Response = $script:__SshNetPass }
+    })
+    $info = New-Object Renci.SshNet.ConnectionInfo($Ip, $Port, $User, @($pwd, $kbd))
+    $info.Timeout = [TimeSpan]::FromSeconds($TimeoutSec)
+    $client = New-Object Renci.SshNet.SshClient($info)
+    $client.Connect()
+    return $client
+}
+
 # Scriptblock executado em cada runspace: ping + handshake SSH
 $ScriptScan = {
-    param($Ip, $User, $Pass, $Port, $SshTimeout)
-    Import-Module Posh-SSH -ErrorAction SilentlyContinue
+    param($Ip, $User, $Pass, $Port, $SshTimeout, $Lib)
+    # carrega funcoes auxiliares localmente (runspaces nao herdam as do pai)
     $ping = $false
     try { $ping = [bool](Test-Connection -ComputerName $Ip -Count 1 -Quiet -ErrorAction Stop) }
     catch { $ping = [bool](ping -n 1 -w 500 $Ip | Select-String "TTL=") }
     if (-not $ping) {
         return [pscustomobject]@{ Ip=$Ip; Ping="FAIL"; SshOk=$false; SshDetalhe="sem resposta ICMP" }
     }
-    $sessao = $null
+    $client = $null
     try {
-        $cred = [PSCredential]::new($User, (ConvertTo-SecureString $Pass -AsPlainText -Force))
-        $sessao = New-SSHSession -ComputerName $Ip -Port $Port -Credential $cred -AcceptKey `
-            -ConnectionTimeout $SshTimeout -ErrorAction Stop
+        . ([scriptblock]::Create(@'
+function Initialize-RenciSsh([string]$Lib) {
+    foreach ($d in 'Microsoft.Bcl.AsyncInterfaces.dll','System.Formats.Asn1.dll',
+                   'BouncyCastle.Cryptography.dll','Renci.SshNet.dll') {
+        $p = Join-Path $Lib $d
+        if (Test-Path $p) { try { Add-Type -Path $p -ErrorAction Stop } catch {} }
+    }
+}
+function Connect-SshSwitch {
+    param($Ip, $User, $Pass, $Port, $TimeoutSec, $Lib)
+    Initialize-RenciSsh $Lib
+    $pwd = New-Object Renci.SshNet.PasswordAuthenticationMethod($User, $Pass)
+    $kbd = New-Object Renci.SshNet.KeyboardInteractiveAuthenticationMethod($User)
+    $script:__SshNetPass = $Pass
+    $kbd.add_AuthenticationPrompt({
+        param($sender, $e)
+        foreach ($p in $e.Prompts) { $p.Response = $script:__SshNetPass }
+    })
+    $info = New-Object Renci.SshNet.ConnectionInfo($Ip, $Port, $User, @($pwd, $kbd))
+    $info.Timeout = [TimeSpan]::FromSeconds($TimeoutSec)
+    $client = New-Object Renci.SshNet.SshClient($info)
+    $client.Connect()
+    return $client
+}
+'@))
+        $client = Connect-SshSwitch -Ip $Ip -User $User -Pass $Pass -Port $Port -TimeoutSec $SshTimeout -Lib $Lib
         return [pscustomobject]@{ Ip=$Ip; Ping="OK"; SshOk=$true; SshDetalhe="login OK" }
     } catch {
         return [pscustomobject]@{ Ip=$Ip; Ping="OK"; SshOk=$false; SshDetalhe=$_.Exception.Message }
     } finally {
-        if ($sessao) { Remove-SSHSession -SessionId $sessao.SessionId -ErrorAction SilentlyContinue }
+        if ($client) { try { $client.Disconnect() } catch {} }
     }
 }
 
 # Scriptblock executado em cada runspace: coleta todos os 'show' de 1 switch
 $ScriptColeta = {
-    param($Ip, $User, $Pass, $Port, $Comandos, $Timeout)
-    Import-Module Posh-SSH -ErrorAction SilentlyContinue
-    $cred = [PSCredential]::new($User, (ConvertTo-SecureString $Pass -AsPlainText -Force))
-    $sessao = $null
+    param($Ip, $User, $Pass, $Port, $Comandos, $TimeoutCmd, $TimeoutConexao, $Lib)
+    . ([scriptblock]::Create(@'
+function Initialize-RenciSsh([string]$Lib) {
+    foreach ($d in 'Microsoft.Bcl.AsyncInterfaces.dll','System.Formats.Asn1.dll',
+                   'BouncyCastle.Cryptography.dll','Renci.SshNet.dll') {
+        $p = Join-Path $Lib $d
+        if (Test-Path $p) { try { Add-Type -Path $p -ErrorAction Stop } catch {} }
+    }
+}
+function Connect-SshSwitch {
+    param($Ip, $User, $Pass, $Port, $TimeoutSec, $Lib)
+    Initialize-RenciSsh $Lib
+    $pwd = New-Object Renci.SshNet.PasswordAuthenticationMethod($User, $Pass)
+    $kbd = New-Object Renci.SshNet.KeyboardInteractiveAuthenticationMethod($User)
+    $script:__SshNetPass = $Pass
+    $kbd.add_AuthenticationPrompt({
+        param($sender, $e)
+        foreach ($p in $e.Prompts) { $p.Response = $script:__SshNetPass }
+    })
+    $info = New-Object Renci.SshNet.ConnectionInfo($Ip, $Port, $User, @($pwd, $kbd))
+    $info.Timeout = [TimeSpan]::FromSeconds($TimeoutSec)
+    $client = New-Object Renci.SshNet.SshClient($info)
+    $client.Connect()
+    return $client
+}
+'@))
+    $client = $null
     $bloco = ""
     try {
-        $sessao = New-SSHSession -ComputerName $Ip -Port $Port -Credential $cred -AcceptKey `
-            -ConnectionTimeout 10 -ErrorAction Stop
-        Invoke-SSHCommand -SessionId $sessao.SessionId -Command "terminal length 0" -TimeOut $Timeout | Out-Null
+        $client = Connect-SshSwitch -Ip $Ip -User $User -Pass $Pass -Port $Port -TimeoutSec $TimeoutConexao -Lib $Lib
+        # desativa pager do IOS
+        try {
+            $c0 = $client.CreateCommand("terminal length 0")
+            [void]$c0.Execute()
+        } catch {}
         foreach ($cmd in $Comandos) {
             try {
-                $r = Invoke-SSHCommand -SessionId $sessao.SessionId -Command $cmd -TimeOut $Timeout -ErrorAction Stop
-                $bloco += "`n### $cmd`n" + ($r.Output | Out-String)
+                $c = $client.CreateCommand($cmd)
+                $out = $c.Execute()
+                $bloco += "`n### $cmd`n" + ($out | Out-String)
             } catch {
                 $bloco += "`n### $cmd`n[ERRO ao executar: $($_.Exception.Message)]`n"
             }
@@ -161,17 +264,21 @@ $ScriptColeta = {
     } catch {
         return [pscustomobject]@{ Ip=$Ip; Ok=$false; Bloco=""; Erro=$_.Exception.Message }
     } finally {
-        if ($sessao) { Remove-SSHSession -SessionId $sessao.SessionId -ErrorAction SilentlyContinue }
+        if ($client) { try { $client.Disconnect() } catch {} }
     }
 }
 
 # ------------------------------ PRE-REQUISITOS --------------------------------
 
-if (-not (Get-Module -ListAvailable -Name Posh-SSH)) {
-    Write-Host "Modulo Posh-SSH nao encontrado. Instalando..." -ForegroundColor Yellow
-    Install-Module Posh-SSH -Scope CurrentUser -Force -AllowClobber
+foreach ($dll in 'Renci.SshNet.dll','BouncyCastle.Cryptography.dll',
+                'Microsoft.Bcl.AsyncInterfaces.dll','System.Formats.Asn1.dll') {
+    if (-not (Test-Path (Join-Path $LibPath $dll))) {
+        Write-Host "ERRO: $dll nao encontrada em $LibPath" -ForegroundColor Red
+        Write-Host "A pasta lib\ e obrigatoria - nao apague ao copiar o projeto." -ForegroundColor Yellow
+        exit 1
+    }
 }
-Import-Module Posh-SSH
+Initialize-RenciSsh $LibPath
 
 if (-not (Test-Path $PastaFiliais)) {
     Write-Host "ERRO: pasta '$PastaFiliais' nao encontrada." -ForegroundColor Red
@@ -197,7 +304,7 @@ Write-Host ""
 
 $SshUser = Read-Host "Usuario SSH"
 $secPass = Read-Host "Senha SSH" -AsSecureString
-# Converte para texto puro apenas em memoria (necessario p/ runspaces)
+# Converte para texto puro apenas em memoria (necessario p/ auth SSH.NET)
 $BSTR = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secPass)
 $SshPass = [Runtime.InteropServices.Marshal]::PtrToStringAuto($BSTR)
 [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($BSTR)
@@ -226,9 +333,9 @@ foreach ($filial in $filiais) {
 
     # ---------------- ETAPA 1: SCAN (paralelo) ----------------
     Write-Host "`n[ETAPA 1] Testando ping + login SSH ($Paralelismo por vez)..." -ForegroundColor Cyan
-    $scanArgs = @($SshUser, $SshPass, $SshPort, 8)
+    $scanArgs = @($SshUser, $SshPass, $SshPort, 8, $LibPath)
     $scan = Invoke-EmParalelo -Itens $ips -PoolSize $Paralelismo `
-        -ScriptBlock $ScriptScan -ArgsExtras $scanArgs
+        -ScriptBlock $ScriptScan -ArgsExtras $scanArgs -MaxSegundosPorItem 120
 
     $csvPath = Join-Path $filial.FullName "Switches_Alive_$Planta.csv"
     $scan | Export-Csv -Path $csvPath -NoTypeInformation -Encoding UTF8
@@ -252,9 +359,9 @@ foreach ($filial in $filiais) {
     $cab = "=" * 80 + "`n INVENTARIO DE REDE - $Planta`n Gerado em: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')`n Fonte: coleta automatica via SSH (show, somente leitura)`n" + ("=" * 80)
     Set-Content -Path $txtPath -Value $cab -Encoding UTF8
 
-    $coletaArgs = @($SshUser, $SshPass, $SshPort, $Comandos, 30)
+    $coletaArgs = @($SshUser, $SshPass, $SshPort, $Comandos, $TimeoutCmd, $TimeoutConexao, $LibPath)
     $coletas = Invoke-EmParalelo -Itens $alvos -PoolSize $Paralelismo `
-        -ScriptBlock $ScriptColeta -ArgsExtras $coletaArgs
+        -ScriptBlock $ScriptColeta -ArgsExtras $coletaArgs -MaxSegundosPorItem ($MaxMinPorSwitch * 60)
 
     $falhas = 0; $idx = 0
     foreach ($c in $coletas) {

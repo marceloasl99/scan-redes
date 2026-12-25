@@ -1,14 +1,13 @@
 <#
 ================================================================================
- ETAPA 1 - SCAN DE SWITCHES CISCO (PING + HANDSHAKE SSH - USUARIO/SENHA)
+ ETAPA 1 - SCAN DE SWITCHES CISCO (PING + LOGIN SSH - USUARIO/SENHA)
 ================================================================================
  Objetivo: varrer um range de IPs, descobrir quais estao vivos e testar se
  o login SSH funciona com usuario + senha.
 
  PRE-REQUISITOS:
-  - Windows Server 2025 (ou Windows 10/11) com PowerShell.
-  - Modulo Posh-SSH instalado (uma vez):
-        Install-Module Posh-SSH -Scope CurrentUser
+  - Windows Server 2025 com PowerShell 5.1+ (nada precisa ser instalado).
+  - As DLLs do SSH.NET devem estar na pasta .\lib\ (ja vem no projeto).
   - Usuario SSH valido nos switches (senha sera pedida UMA vez na execucao).
 
  RESULTADO:
@@ -43,18 +42,38 @@ $TimeoutSshSeg = 8          # timeout de conexao SSH em segundos
 
 $ErrorActionPreference = "Stop"
 $PastaSaida = $PSScriptRoot
+$LibPath    = Join-Path $PastaSaida "lib"
 $ArquivoCsv = Join-Path $PastaSaida "Switches_Alive_$Planta.csv"
 
-# --- Verifica/instala dependencia Posh-SSH ---
-if (-not (Get-Module -ListAvailable -Name Posh-SSH)) {
-    Write-Host "Modulo Posh-SSH nao encontrado. Instalando..." -ForegroundColor Yellow
-    Install-Module Posh-SSH -Scope CurrentUser -Force -AllowClobber
+# --- Carrega DLLs do SSH.NET ---
+foreach ($d in 'Microsoft.Bcl.AsyncInterfaces.dll','System.Formats.Asn1.dll',
+               'BouncyCastle.Cryptography.dll','Renci.SshNet.dll') {
+    $p = Join-Path $LibPath $d
+    if (-not (Test-Path $p)) { Write-Host "ERRO: $d nao encontrada em $LibPath" -ForegroundColor Red; exit 1 }
+    try { Add-Type -Path $p -ErrorAction Stop } catch {}
 }
-Import-Module Posh-SSH
 
 # --- Pede a senha UMA vez ---
 $secPass = Read-Host "Senha SSH de '$SshUser'" -AsSecureString
-$cred = [PSCredential]::new($SshUser, $secPass)
+$BSTR = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secPass)
+$SshPass = [Runtime.InteropServices.Marshal]::PtrToStringAuto($BSTR)
+[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($BSTR)
+
+# Abre conexao SSH e retorna SshClient (ou lanca excecao)
+function Connect-SshSwitch([string]$Ip) {
+    $pwd = New-Object Renci.SshNet.PasswordAuthenticationMethod($SshUser, $SshPass)
+    $kbd = New-Object Renci.SshNet.KeyboardInteractiveAuthenticationMethod($SshUser)
+    $script:__SshNetPass = $SshPass
+    $kbd.add_AuthenticationPrompt({
+        param($sender, $e)
+        foreach ($p in $e.Prompts) { $p.Response = $script:__SshNetPass }
+    })
+    $info = New-Object Renci.SshNet.ConnectionInfo($Ip, $SshPort, $SshUser, @($pwd, $kbd))
+    $info.Timeout = [TimeSpan]::FromSeconds($TimeoutSshSeg)
+    $client = New-Object Renci.SshNet.SshClient($info)
+    $client.Connect()
+    return $client
+}
 
 # Converte range de IPs para lista
 function ConvertFrom-IpRange([string]$Inicio, [string]$Fim) {
@@ -81,16 +100,14 @@ function Test-PingHost([string]$Ip) {
 
 # Testa login SSH: abre sessao, autentica usuario/senha e aceita a chave do host
 function Test-SshHandshake([string]$Ip) {
-    $sessao = $null
+    $client = $null
     try {
-        $sessao = New-SSHSession -ComputerName $Ip -Port $SshPort `
-            -Credential $cred -AcceptKey `
-            -ConnectionTimeout $TimeoutSshSeg -ErrorAction Stop
+        $client = Connect-SshSwitch $Ip
         return @{ SshOk = $true; Detalhe = "login OK" }
     } catch {
         return @{ SshOk = $false; Detalhe = $_.Exception.Message }
     } finally {
-        if ($sessao) { Remove-SSHSession -SessionId $sessao.SessionId -ErrorAction SilentlyContinue }
+        if ($client) { try { $client.Disconnect() } catch {} }
     }
 }
 
@@ -151,3 +168,5 @@ if ($sshOk.Count -gt 0) {
     Write-Host "  - 'ip ssh' habilitado no switch e ACL/firewall liberando porta 22"
     Write-Host "  - 'show ip ssh' no switch para ver sessoes rejeitadas"
 }
+
+$SshPass = $null; $secPass = $null

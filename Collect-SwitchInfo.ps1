@@ -8,7 +8,7 @@
 
  PRE-REQUISITOS:
   - Ter rodado a Etapa 1 (Scan-Switches.ps1) - este script le o CSV gerado.
-  - Modulo Posh-SSH instalado.
+  - DLLs do SSH.NET na pasta .\lib\ (ja vem no projeto - nada e instalado).
   - Mesma configuracao (planta, usuario) da Etapa 1.
 
  RESULTADO:
@@ -114,19 +114,39 @@ $DelayEntreSwitches = 1
 
 $ErrorActionPreference = "Stop"
 $PastaSaida = $PSScriptRoot
+$LibPath    = Join-Path $PastaSaida "lib"
 $ArquivoTxt = Join-Path $PastaSaida "Inventario_$Planta.txt"
 $CsvEntrada = Join-Path $PastaSaida "Switches_Alive_$Planta.csv"
 
-# --- Verifica/instala dependencia Posh-SSH ---
-if (-not (Get-Module -ListAvailable -Name Posh-SSH)) {
-    Write-Host "Modulo Posh-SSH nao encontrado. Instalando..." -ForegroundColor Yellow
-    Install-Module Posh-SSH -Scope CurrentUser -Force -AllowClobber
+# --- Carrega DLLs do SSH.NET ---
+foreach ($d in 'Microsoft.Bcl.AsyncInterfaces.dll','System.Formats.Asn1.dll',
+               'BouncyCastle.Cryptography.dll','Renci.SshNet.dll') {
+    $p = Join-Path $LibPath $d
+    if (-not (Test-Path $p)) { Write-Host "ERRO: $d nao encontrada em $LibPath" -ForegroundColor Red; exit 1 }
+    try { Add-Type -Path $p -ErrorAction Stop } catch {}
 }
-Import-Module Posh-SSH
 
 # --- Pede a senha UMA vez ---
 $secPass = Read-Host "Senha SSH de '$SshUser'" -AsSecureString
-$cred = [PSCredential]::new($SshUser, $secPass)
+$BSTR = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secPass)
+$SshPass = [Runtime.InteropServices.Marshal]::PtrToStringAuto($BSTR)
+[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($BSTR)
+
+# Abre conexao SSH e retorna SshClient (ou lanca excecao)
+function Connect-SshSwitch([string]$Ip) {
+    $pwd = New-Object Renci.SshNet.PasswordAuthenticationMethod($SshUser, $SshPass)
+    $kbd = New-Object Renci.SshNet.KeyboardInteractiveAuthenticationMethod($SshUser)
+    $script:__SshNetPass = $SshPass
+    $kbd.add_AuthenticationPrompt({
+        param($sender, $e)
+        foreach ($p in $e.Prompts) { $p.Response = $script:__SshNetPass }
+    })
+    $info = New-Object Renci.SshNet.ConnectionInfo($Ip, $SshPort, $SshUser, @($pwd, $kbd))
+    $info.Timeout = [TimeSpan]::FromSeconds(10)
+    $client = New-Object Renci.SshNet.SshClient($info)
+    $client.Connect()
+    return $client
+}
 
 if (-not (Test-Path $CsvEntrada)) {
     Write-Host "ERRO: $CsvEntrada nao encontrado." -ForegroundColor Red
@@ -180,21 +200,23 @@ foreach ($dev in $alvos) {
 --------------------------------------------------------------------------------
 "@
 
-    $sessao = $null
+    $client = $null
     try {
-        $sessao = New-SSHSession -ComputerName $ip -Port $SshPort `
-            -Credential $cred -AcceptKey `
-            -ConnectionTimeout 10 -ErrorAction Stop
+        $client = Connect-SshSwitch $ip
 
         # Desativa o pager do IOS para nao travar esperando '----- More -----'
-        Invoke-SSHCommand -SessionId $sessao.SessionId -Command "terminal length 0" -TimeOut $TimeoutComando | Out-Null
+        try {
+            $c0 = $client.CreateCommand("terminal length 0")
+            [void]$c0.Execute()
+        } catch {}
 
         $comandosOk = 0
         $comandosFalha = 0
         foreach ($cmd in $Comandos) {
             try {
-                $r = Invoke-SSHCommand -SessionId $sessao.SessionId -Command $cmd -TimeOut $TimeoutComando -ErrorAction Stop
-                $bloco += "`n### $cmd`n" + ($r.Output | Out-String)
+                $c = $client.CreateCommand($cmd)
+                $out = $c.Execute()
+                $bloco += "`n### $cmd`n" + ($out | Out-String)
                 $comandosOk++
             } catch {
                 $bloco += "`n### $cmd`n[ERRO ao executar: $($_.Exception.Message)]`n"
@@ -209,7 +231,7 @@ foreach ($dev in $alvos) {
         $falhas += "$ip : $($_.Exception.Message)"
         Write-Host " FALHOU" -ForegroundColor Red
     } finally {
-        if ($sessao) { Remove-SSHSession -SessionId $sessao.SessionId -ErrorAction SilentlyContinue }
+        if ($client) { try { $client.Disconnect() } catch {} }
     }
 
     Add-Content -Path $ArquivoTxt -Value $bloco -Encoding UTF8
@@ -243,3 +265,5 @@ if (Test-Path $htmlScript) {
     Write-Host "Gerando mapa HTML..." -ForegroundColor Cyan
     & powershell -ExecutionPolicy Bypass -File $htmlScript -Planta $Planta -TxtPath $ArquivoTxt
 }
+
+$SshPass = $null; $secPass = $null

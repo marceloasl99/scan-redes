@@ -17,14 +17,19 @@ scan-redes\
   Rodar-Coleta.bat      <- duplo-clique aqui
   Coletar-Rede.ps1
   Gerar-MapaHtml.ps1
+  lib\                  <- DLLs SSH.NET (OBRIGATORIO - nao apagar)
+    Renci.SshNet.dll
+    BouncyCastle.Cryptography.dll
+    Microsoft.Bcl.AsyncInterfaces.dll
+    System.Formats.Asn1.dll
   filiais\
     FILIAL_01\config.ps1   <- uma pasta por filial
     FILIAL_02\config.ps1
 ```
 
 ```powershell
-# 1) Instalar o modulo Posh-SSH (uma unica vez)
-Install-Module Posh-SSH -Scope CurrentUser
+# 1) NAO precisa instalar NADA - o SSH e feito via DLLs na pasta lib\
+#    (SSH.NET/Renci.SshNet - autentica por senha e keyboard-interactive)
 
 # 2) Criar uma pasta por filial em .\filiais\, cada uma com um config.ps1
 #    (copie filiais\EXEMPLO_A\config.ps1 e ajuste Planta, IpInicio, IpFim)
@@ -84,8 +89,9 @@ Etapa 1                          Etapa 2                         Pos-processamen
 
 ### Pre-requisitos
 
-- Windows Server 2025 (ou Windows 10/11) com PowerShell
-- Modulo **Posh-SSH**: `Install-Module Posh-SSH -Scope CurrentUser` (necessario porque o login e por usuario/senha; o `ssh.exe` nativo nao aceita senha de forma nao-interativa)
+- Windows Server 2025 (ou Windows 10/11) com PowerShell 5.1+ e .NET Framework 4.6.2+
+- **Nada precisa ser instalado** — o SSH usa as DLLs do SSH.NET na pasta `lib\` (basta copiar a pasta do projeto para o jump host)
+- A coleta e **100% somente-leitura**: apenas comandos `show`/`display` nos switches e `get` no FortiGate; nenhum comando de configuracao e executado
 - Usuario SSH valido nos switches com privilegio de leitura (ideal: privilege 15)
 - `ip ssh` habilitado nos switches e porta 22 liberada na rede
 - Permissao de leitura na rede (trafego passa por firewalls/ACLs)
@@ -124,10 +130,10 @@ Nao ha automacao — voce executa os comandos de `FortiGate-CLI-Comandos.txt` di
 |---|---|
 | `SshOk = False` em todos | Usuario/senha invalidos; `ip ssh` desabilitado; ACL/firewall bloqueando porta 22 |
 | Ping OK mas SSH falha | Verifique `show ip ssh` no switch e logs de autenticacao |
-| Erro de modulo Posh-SSH | `Install-Module Posh-SSH -Scope CurrentUser` e aceite o prompt de repositorio NuGet |
+| `ERRO: Renci.SshNet.dll nao encontrada` | A pasta `lib\` nao foi copiada junto com o projeto — copie-a tambem |
 | `Runspace falhou para 'x.x.x.x'` | Falha interna no worker paralelo — veja a mensagem de erro; geralmente sessao SSH caiu |
 | Switch coleta mas vem vazio/parcial | Comandos invalidos naquele IOS — ajuste `$Comandos` no `config.ps1` ou `$ComandosPadrao` |
-| `Bloco de dispositivo veio vazio` | Timeout — aumente o timeout no script |
+| Switch "trava" na coleta | Timeout automatico por dispositivo (`$MaxMinPorSwitch`, padrao 20 min) interrompe e segue para o proximo |
 | Senha pedida duas vezes (fluxo individual) | Normal: uma na Etapa 1 e outra na Etapa 2 (nao fica salva por seguranca) |
 | No coletor, senha pedida 1x | Correto — vale para todas as filiais |
 
