@@ -2,7 +2,14 @@
 
 > Read-only inventory, diagnostics and 2D topology mapping for **industrial and corporate networks (IT/OT)** — Cisco switches and FortiGate firewalls — powered by pure PowerShell.
 
-## Why this project exists
+[![PowerShell](https://img.shields.io/badge/PowerShell-5.1%2B-012456?logo=powershell&logoColor=white)](https://github.com/marceloasl99/scan-it-ot-network)
+[![Platform](https://img.shields.io/badge/platform-Windows%20Server%202025-0078D4?logo=windows&logoColor=white)](https://github.com/marceloasl99/scan-it-ot-network)
+[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Cisco](https://img.shields.io/badge/target-Cisco%20IOS%2FIOS--XE-1BA0D7)](https://github.com/marceloasl99/scan-it-ot-network)
+[![FortiGate](https://img.shields.io/badge/target-FortiGate%20CLI-orange)](https://github.com/marceloasl99/scan-it-ot-network)
+[![Read--Only](https://img.shields.io/badge/mode-100%25%20read--only-red)](https://github.com/marceloasl99/scan-it-ot-network)
+
+## 🎯 Why this project exists
 
 Mapping an industrial site's network is usually a manual, error-prone chore: someone has to SSH into dozens of switches one by one, copy-paste `show` commands, and then redraw the topology by hand in Visio or on a whiteboard. On OT environments that work is even more sensitive — every session must be strictly read-only, auditable, and must not install anything on the machine it runs on (jump hosts are often locked down by policy and monitored by EDR).
 
@@ -15,7 +22,7 @@ Mapping an industrial site's network is usually a manual, error-prone chore: som
 
 It was built for environments where **you only have read permission**, **you cannot install software**, and **every action must be transparent** — no exploits, no third-party binaries, no obfuscation.
 
-## Languages & platform
+## 🌍 Languages & platform
 
 | Component | Technology |
 |---|---|
@@ -26,7 +33,7 @@ It was built for environments where **you only have read permission**, **you can
 
 **Platforms:** Windows only (by design — it relies on native Windows binaries and stays fully auditable). **Targets:** Cisco IOS/IOS-XE switches, FortiGate firewalls (manual CLI collection).
 
-## License
+## 📄 License
 
 Released under the **MIT License** — see [LICENSE](LICENSE). Free to use, modify and distribute, including in corporate environments.
 
@@ -42,7 +49,56 @@ Fully **read-only** and **installs nothing on Windows** — it uses only native 
 
 ---
 
-## Preview — Interactive 2D Map
+## ⚙️ How it works
+
+```
+Run-Collection.bat
+      │
+      ▼
+Collect-Network.ps1 ──► sites\<NAME>\config.ps1  (one per plant/site)
+      │                    plant name · IP range · SSH port · optional IP subset & commands
+      │
+      ├── 🔎 STEP 1 — Scan (parallel):  ping + SSH login test per IP
+      │              └──► Switches_Alive_<SITE>.csv
+      │
+      ├── 📥 STEP 2 — Collect (4 switches at a time):
+      │              ~47 read-only 'show' commands per device
+      │              └──► Inventory_<SITE>.txt
+      │
+      └── 🗺️  STEP 3 — Map:  Generate-NetworkMap.ps1
+                     └──► NetworkMap_<SITE>.html  (offline, PT-BR/EN, 10 tabs)
+```
+
+Everything runs on **native Windows binaries only** (`ssh.exe` + `csc.exe`, both Microsoft-signed). The SSH password is asked **once**, kept only in memory, and wiped in a `finally` block. Each site gets its own folder with its own `known_hosts` — nothing touches `%USERPROFILE%\.ssh`.
+
+### 🔐 SSH without installing anything
+
+The tricky part: native `ssh.exe` cannot take a password non-interactively, and third-party DLLs (SSH.NET, Posh-SSH, plink) were ruled out due to Defender/EDR policies. The solution uses OpenSSH's built-in `SSH_ASKPASS` mechanism:
+
+1. `AskPass.cs` — an 18-line C# helper that prints the password from an env var (source is in the repo, fully auditable).
+2. On first run, Microsoft's own `csc.exe` compiles it to `AskPass.exe` (after explicit `Y/N` confirmation + SHA-256 display).
+3. Each `ssh.exe` call gets the password via per-process environment variables — nothing persisted, nothing installed.
+
+> Full technical write-up (rejected alternatives, flags, validations): **[README-Detailed.md → section 5](README-Detailed.md#5-how-ssh-works-and-why-this-way)**
+
+## 📦 What gets collected
+
+**47 read-only `show` commands** per switch, grouped by category:
+
+| Category | Examples |
+|---|---|
+| 🪪 Identity & version | `show version`, `show inventory`, `show boot`, `show license all`, `show redundancy` |
+| 🌐 VLANs & IPs | `show vlan brief`, `show vlan`, `show ip interface brief`, `show ip route`, `show ip arp` |
+| 🔌 Ports, trunks & EtherChannel | `show interfaces status`, `show interfaces trunk`, `show interfaces switchport`, `show etherchannel summary`, `show lacp neighbor` |
+| 🌳 Spanning Tree | `show spanning-tree summary`, `show spanning-tree detail`, `show spanning-tree inconsistentports`, `show spanning-tree mst configuration` |
+| 🕸️ Topology | `show cdp neighbors detail`, `show lldp neighbors detail` |
+| 🩺 Health, logs & alarms | `show logging`, `show logging last 200`, `show environment`, `show environment temperature`, `show processes cpu/memory`, `show interfaces counters errors`, `show diagnostic result` |
+| 🔒 Security | `show ip access-lists`, `show port-security`, `show dot1x summary`, `show aaa sessions`, `show ip ssh`, `show crypto pki certificates` |
+| 🎚️ QoS | `show mls qos interface`, `show policy-map interface`, `show class-map`, `show policy-map` |
+
+Commands that don't exist on a given IOS simply record an error in the TXT — collection never stops.
+
+## 🖼️ Preview — Interactive 2D Map
 
 > Screenshots generated from a fictitious example scenario (`2` FortiGates HA + `30` Cisco IT/OT switches + `15` VLANs + `36` port-to-port links). **[Open the full interactive example →](docs/NetworkMap_EXAMPLE_IT_OT.html)** (works offline, just open in a browser).
 
@@ -68,7 +124,7 @@ Automatically consolidates `err-disabled` ports, error counters > 0 (CRC/FCS/Rcv
 
 ---
 
-## Interactive HTML Report features (`NetworkMap_<SITE>.html`)
+## 📊 Interactive HTML Report features (`NetworkMap_<SITE>.html`)
 
 - **Overlap-free 2D layout:** automatic hierarchical organization + geometric anti-collision (`enforceNoOverlap`) + fan-out anchors + exact Bezier-curve placement with `resolvePillOverlaps` for ports and VLANs.
 - **Fluid navigation (focused on F11 / Fullscreen):**
@@ -97,9 +153,9 @@ Automatically consolidates `err-disabled` ports, error counters > 0 (CRC/FCS/Rcv
 
 ---
 
-## How to use (Quickstart)
+## 🚀 How to use (Quickstart)
 
-### Recommended flow: single collector (all sites)
+### 🏭 Recommended flow: single collector (all sites)
 
 ```
 scan-it-ot-network\
@@ -120,27 +176,27 @@ scan-it-ot-network\
 3. Enter the SSH user (or pre-set `$SshUserPadrao` at the top of `Collect-Network.ps1`) and password **once**.
 4. Open `sites\<SITE_NAME>\NetworkMap_<SITE>.html` in your browser.
 
-### Alternative flow: individual scripts
+### 🔧 Alternative flow: individual scripts
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\Scan-Switches.ps1       # Step 1 -> CSV
 powershell -ExecutionPolicy Bypass -File .\Collect-SwitchInfo.ps1  # Step 2 -> TXT + HTML
 ```
 
-### Generate the HTML separately (including in English)
+### 🌐 Generate the HTML separately (including in English)
 
 ```powershell
 powershell -File .\Generate-NetworkMap.ps1 -Planta "HQ" -TxtPath ".\sites\HQ\Inventory_HQ.txt" -Lang pt
 powershell -File .\Generate-NetworkMap.ps1 -Planta "HQ" -TxtPath ".\sites\HQ\Inventory_HQ.txt" -Lang en
 ```
 
-### FortiGate collection (manual)
+### 🧱 FortiGate collection (manual)
 
 In [FortiGate-CLI-Commands.txt](FortiGate-CLI-Commands.txt), **all explanatory text is at the top** and below the `COMANDOS` line there are **111 pure read-only commands** (`get`/`show`/`diagnose`, no `config`, no `debug`, no comments or placeholders) — ready to copy/paste into the CLI with session logging enabled on the SSH client.
 
 ---
 
-## Security, Read-Only and Windows Isolation
+## 🛡️ Security, Read-Only and Windows Isolation
 
 - **Nothing is installed** — uses only native Microsoft binaries (`ssh.exe` and `csc.exe`) with **verified Authenticode signature** (`Test-MicrosoftSigned`).
 - **Strict read-only allowlist on switches:** `Test-ReadOnlyCommand` blocks any command that is not exactly `exit` or a single `show ...` without metacharacters (`;`, `|`, `&`, `` ` ``, `$`, `>`, `<`, line breaks, quotes).
@@ -156,7 +212,7 @@ In [FortiGate-CLI-Commands.txt](FortiGate-CLI-Commands.txt), **all explanatory t
 
 ---
 
-## Project files
+## 📁 Project files
 
 | File | Purpose |
 |---|---|
@@ -174,6 +230,6 @@ In [FortiGate-CLI-Commands.txt](FortiGate-CLI-Commands.txt), **all explanatory t
 
 ---
 
-## Full documentation
+## 📚 Full documentation
 
 For all technical details, architectural decisions (e.g., why `SSH_ASKPASS` instead of Posh-SSH/SSH.NET/plink), the complete troubleshooting table, known limitations and roadmap, read **[README-Detailed.md](README-Detailed.md)**.

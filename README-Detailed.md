@@ -1,354 +1,370 @@
-# scan-redes — Documentacao Detalhada
+# scan-it-ot-network — Detailed Documentation
 
-> Documento completo do projeto: objetivo, restricoes, arquitetura, decisoes
-> tecnicas, uso, seguranca e limitacoes. Leia antes de operar em producao.
-
----
-
-## 1. Objetivo do projeto
-
-Mapear e inventariar **redes industriais e de TI (IT/OT)** de plantas/filiais de
-uma empresa, de forma **automatizada e somente-leitura**, com switches
-**Cisco** e firewalls **FortiGate**.
-
-O produto final de cada filial e:
-
-- `Inventory_<SITE>.txt` — relatorio completo com todas as saidas de
-  comandos `show` de todos os switches, organizado por dispositivo
-- `NetworkMap_<SITE>.html` — mapa 2D semi-pronto (cards por switch, VLANs,
-  alertas, topologia SVG) para ser refinado no Copilot
-- `Switches_Alive_<PLANTA>.csv` — resultado do scan (ping + login SSH por IP)
-
-Esses arquivos servem de entrada para o **Copilot** gerar o diagrama 3D final
-da rede (topologia, VLANs, trunks, IPs, dependencias IT/OT), complementado com
-os dados manuais do FortiGate.
+> Complete project document: purpose, constraints, architecture, technical
+> decisions, usage, security and limitations. Read before operating in
+> production.
 
 ---
 
-## 2. Restricoes e requisitos do ambiente
+## 1. Project purpose
 
-Requisitos levantados ao longo do projeto — **todos obrigatorios**:
+Automatically and **read-only** map and inventory the **industrial and IT (IT/OT)
+networks** of a company's plants/sites, using **Cisco** switches and
+**FortiGate** firewalls.
 
-| # | Restricao | Como foi atendida |
+The final deliverable for each site is:
+
+- `Inventory_<SITE>.txt` — full report with every `show` command output from
+  all switches, organized per device
+- `NetworkMap_<SITE>.html` — semi-finished 2D map (per-switch cards, VLANs,
+  alerts, SVG topology) to be refined in Copilot
+- `Switches_Alive_<SITE>.csv` — scan results (ping + SSH login per IP)
+
+These files feed **Copilot** to generate the final 3D network diagram
+(topology, VLANs, trunks, IPs, IT/OT dependencies), complemented with the
+manual FortiGate data.
+
+---
+
+## 2. Environment constraints and requirements
+
+Requirements gathered throughout the project — **all mandatory**:
+
+| # | Constraint | How it was addressed |
 |---|---|---|
-| 1 | Login nos switches Cisco e por **usuario + senha** | Senha pedida 1x via `Read-Host -AsSecureString`, nunca salva em arquivo |
-| 2 | **Nao pode instalar nada** no Windows Server (jump host) | Nenhum modulo/programa instalado; usa so binarios nativos do Windows |
-| 3 | **Nao pode usar DLL/binario de terceiros** (risco com Defender) | SSH.NET/Posh-SSH removidos; usa apenas `ssh.exe` e `csc.exe` Microsoft |
-| 4 | Tudo precisa ser **read-only**, inclusive no Windows | Allowlist estrita (`exit` / `show ...`) no codigo; `known_hosts` local na pasta do projeto/filial (nao toca em `~/.ssh`); `PubkeyAuthentication=no`; nao altera env vars globais |
-| 5 | Coleta precisa ser **paralela** (4 switches por vez) | Runspace pool com 4 workers simultaneos |
-| 6 | Scripts copiados **1x** para o computador, **1 pasta por filial** | `sites\<NOME>\config.ps1` por planta; saidas e `known_hosts` dentro de cada pasta |
-| 7 | Um unico `.bat` que pede usuario/senha e faz tudo | `Run-Collection.bat` → `Collect-Network.ps1` |
-| 8 | Customizavel para qualquer rede | Bloco `CONFIGURACAO` / `config.ps1` por filial |
-| 9 | Usuario pre-definido, so digitar senha | `$SshUserPadrao` opcional no topo de `Collect-Network.ps1` (ou `$SshUser` nos scripts individuais); senha sempre pedida interativamente |
+| 1 | Cisco switch login is **user + password** | Password asked once via `Read-Host -AsSecureString`, never saved to disk |
+| 2 | **Nothing can be installed** on the Windows Server (jump host) | No module/program installed; uses only native Windows binaries |
+| 3 | **No third-party DLL/binary** (Defender risk) | SSH.NET/Posh-SSH removed; uses only Microsoft `ssh.exe` and `csc.exe` |
+| 4 | Everything must be **read-only**, including on Windows | Strict allowlist (`exit` / `show ...`) in code; local `known_hosts` inside the project/site folder (never touches `~/.ssh`); `PubkeyAuthentication=no`; no global env vars changed |
+| 5 | Collection must be **parallel** (4 switches at a time) | Runspace pool with 4 simultaneous workers |
+| 6 | Scripts copied **once** to the machine, **one folder per site** | `sites\<NAME>\config.ps1` per plant; outputs and `known_hosts` inside each folder |
+| 7 | A single `.bat` that asks for user/password and does everything | `Run-Collection.bat` → `Collect-Network.ps1` |
+| 8 | Customizable for any network | `CONFIGURACAO` block / `config.ps1` per site |
+| 9 | Pre-defined user, only type the password | Optional `$SshUserPadrao` at the top of `Collect-Network.ps1` (or `$SshUser` in the individual scripts); password always asked interactively |
 
 ---
 
-## 3. Arquitetura
+## 3. Architecture
 
 ```
 Run-Collection.bat
       |
       v
-Collect-Network.ps1  (orquestrador)
-  |-- le sites\*\config.ps1  (planta, range de IPs, porta)
-  |-- pede usuario + senha SSH UMA vez
-  |-- para cada filial:
-  |     ETAPA 1 - scan paralelo: ping + login SSH por IP  -> Switches_Alive_<P>.csv
-  |     ETAPA 2 - coleta paralela (4 workers): ~45 'show' -> Inventory_<P>.txt
-  |     ETAPA 3 - Generate-NetworkMap.ps1                    -> NetworkMap_<P>.html
+Collect-Network.ps1  (orchestrator)
+  |-- reads sites\*\config.ps1  (plant, IP range, port)
+  |-- asks for SSH user + password ONCE
+  |-- for each site:
+  |     STEP 1 - parallel scan: ping + SSH login per IP  -> Switches_Alive_<P>.csv
+  |     STEP 2 - parallel collection (4 workers): ~45 'show' -> Inventory_<P>.txt
+  |     STEP 3 - Generate-NetworkMap.ps1                    -> NetworkMap_<P>.html
   |
   v
-SshHelper.ps1  (funcoes SSH)
-  |-- ssh.exe nativo (System32\OpenSSH)
-  |-- AskPass.exe compilado na 1a execucao pelo csc.exe (.NET Framework)
-  |     a partir de AskPass.cs (15 linhas, aberto no repo)
-  |-- autenticacao: password via SSH_ASKPASS_REQUIRE=force
+SshHelper.ps1  (SSH functions)
+  |-- native ssh.exe (System32\OpenSSH)
+  |-- AskPass.exe compiled on 1st run by csc.exe (.NET Framework)
+  |     from AskPass.cs (18 lines, open in the repo)
+  |-- authentication: password via SSH_ASKPASS_REQUIRE=force
 ```
 
-### Fluxo alternativo (scripts individuais)
+### Alternative flow (individual scripts)
 
-`Scan-Switches.ps1` (Etapa 1) → `Collect-SwitchInfo.ps1` (Etapa 2) →
-`Generate-NetworkMap.ps1` (automático). Mesmo motor SSH, execucao sequencial,
-util para testar uma filial isolada.
+`Scan-Switches.ps1` (Step 1) → `Collect-SwitchInfo.ps1` (Step 2) →
+`Generate-NetworkMap.ps1` (automatic). Same SSH engine, sequential
+execution — useful to test a single site in isolation.
 
 ---
 
-## 4. Arquivos do projeto
+## 4. Project files
 
-| Arquivo | Papel |
+| File | Role |
 |---|---|
-| `Run-Collection.bat` | Atalho de duplo-clique que chama o orquestrador |
-| `Collect-Network.ps1` | Orquestrador: loop de filiais, login unico (limpo em `finally`), paralelismo 4, trava de 1024 IPs, timeouts, gera HTML in-process |
-| `SshHelper.ps1` | Verificacao de assinatura Microsoft (`ssh.exe`/`csc.exe`), validacao IPv4/usuario/porta, allowlist read-only, `ConvertFrom-IpRange`, `Initialize-AskPass` (com confirmacao), `Invoke-SshCommand` com `known_hosts` local e `PubkeyAuthentication=no` |
-| `AskPass.cs` | Fonte do helper de senha (18 linhas) — unica funcao: imprimir `SN_SSH_PASS` |
-| `AskPass.exe` | **Gerado** mediante confirmacao (gitignored); executavel local NAO assinado, compilado pelo `csc.exe` Microsoft |
-| `Scan-Switches.ps1` | Etapa 1 individual: ping + handshake SSH por IP → CSV |
-| `Collect-SwitchInfo.ps1` | Etapa 2 individual: coleta sequencial (allowlist read-only) → TXT + HTML in-process |
-| `Generate-NetworkMap.ps1` | Parseia o TXT e gera o HTML 2D interativo offline e **bilingue (PT-BR / EN)** na pasta da filial (`-OutputDir`, `-Lang pt\|en`): canvas 2D hierarquico **sem sobreposicao** com **6 temas** (Azul Escuro, Escuro Preto OLED, Escuro Cinza, Escuro Industrial OT, Claro Branco e Claro Cinza Suave), zoom no scroll do mouse centrado no cursor, tooltip flutuante no mouse-over (dados do switch + portas + VLANs), opcao de ocultar o painel direito p/ tela cheia (F11), drag-and-drop lateral, destaque por VLAN, JSON `#topo-data` p/ Copilot e 10 abas filtraveis |
-| `FortiGate-CLI-Commands.txt` | Comandos CLI somente-leitura do FortiGate para coleta **manual** (sem `config`/`debug`) |
-| `known_hosts` | **Gerado** localmente em cada pasta de filial (gitignored); evita alterar `%USERPROFILE%\.ssh\known_hosts` |
-| `sites\<NOME>\config.ps1` | Config por filial: `$Planta`, `$IpInicio`, `$IpFim`, `$SshPort`, opcionais `$IpsColetar`/`$Comandos` |
-| `README.md` | Documentacao resumida (quickstart) |
-| `README-Detailed.md` | Este documento |
+| `Run-Collection.bat` | Double-click launcher that calls the orchestrator |
+| `Collect-Network.ps1` | Orchestrator: site loop, single login (wiped in `finally`), 4-way parallelism, 1024-IP cap, timeouts, generates HTML in-process |
+| `SshHelper.ps1` | Microsoft signature check (`ssh.exe`/`csc.exe`), IPv4/user/port validation, read-only allowlist, `ConvertFrom-IpRange`, `Initialize-AskPass` (with confirmation), `Invoke-SshCommand` with local `known_hosts` and `PubkeyAuthentication=no` |
+| `AskPass.cs` | Password helper source (18 lines) — single function: print `SN_SSH_PASS` |
+| `AskPass.exe` | **Generated** after confirmation (gitignored); local unsigned executable, compiled by Microsoft `csc.exe` |
+| `Scan-Switches.ps1` | Individual Step 1: ping + SSH handshake per IP → CSV |
+| `Collect-SwitchInfo.ps1` | Individual Step 2: sequential collection (read-only allowlist) → TXT + in-process HTML |
+| `Generate-NetworkMap.ps1` | Parses the TXT and generates the offline interactive bilingual (**PT-BR / EN**) 2D HTML inside the site folder (`-OutputDir`, `-Lang pt\|en`): hierarchical 2D canvas **without overlap**, **6 themes** (Dark Navy, OLED Black, Graphite Dark Gray, Industrial OT Dark, Light White, Soft Light Gray), cursor-anchored scroll zoom, floating mouse-over tooltip (switch data + ports + VLANs), option to hide the right panel for fullscreen (F11), lateral drag-and-drop, VLAN highlighting, `#topo-data` JSON for Copilot and 10 filterable tabs |
+| `FortiGate-CLI-Commands.txt` | Read-only FortiGate CLI commands for **manual** collection (no `config`/`debug`) |
+| `known_hosts` | **Generated** locally inside each site folder (gitignored); avoids touching `%USERPROFILE%\.ssh\known_hosts` |
+| `sites\<NAME>\config.ps1` | Per-site config: `$Planta`, `$IpInicio`, `$IpFim`, `$SshPort`, optional `$IpsColetar`/`$Comandos` |
+| `README.md` | Short documentation (quickstart) |
+| `README-Detailed.md` | This document |
 
 ---
 
-## 5. Como o SSH funciona (e por que assim)
+## 5. How SSH works (and why this way)
 
-### O problema
+### The problem
 
-`ssh.exe` nativo **nao aceita senha por stdin/argumento** — ele le a senha do
-console interativamente. Isso impede automacao com usuario+senha.
+Native `ssh.exe` **does not accept a password via stdin/argument** — it reads
+the password interactively from the console. That prevents user+password
+automation.
 
-### Solucoes descartadas
+### Rejected approaches
 
-| Abordagem | Motivo da rejeicao |
+| Approach | Reason for rejection |
 |---|---|
-| Posh-SSH (modulo PowerShell) | Requer `Install-Module` — proibido instalar |
-| SSH.NET / Renci.SshNet.dll | DLL de terceiros — risco com Defender/EDR |
-| plink.exe (PuTTY) | Binario de terceiros — idem |
-| sshpass | Nao existe nativo no Windows |
-| Chave SSH | Usuario so tem usuario/senha; nao pode instalar chave nos switches (read-only) |
+| Posh-SSH (PowerShell module) | Requires `Install-Module` — installing is forbidden |
+| SSH.NET / Renci.SshNet.dll | Third-party DLL — Defender/EDR risk |
+| plink.exe (PuTTY) | Third-party binary — same issue |
+| sshpass | Does not exist natively on Windows |
+| SSH key | User only has user/password; cannot install a key on the switches (read-only) |
 
-### Solucao adotada: SSH_ASKPASS + helper compilado
+### Adopted solution: SSH_ASKPASS + compiled helper
 
-OpenSSH suporta o mecanismo `SSH_ASKPASS`: quando a senha e necessaria, o
-`ssh.exe` **executa um programa auxiliar** que imprime a senha.
+OpenSSH supports the `SSH_ASKPASS` mechanism: when a password is needed,
+`ssh.exe` **runs a helper program** that prints the password.
 
-1. `AskPass.cs` — programa C# de 15 linhas cuja unica funcao e imprimir o
-   conteudo da variavel de ambiente `SN_SSH_PASS`.
-2. Na 1a execucao, `csc.exe` (compilador do .NET Framework, **binario Microsoft
-   ja presente no Windows**) compila `AskPass.cs` → `AskPass.exe`.
-3. Para cada chamada, `Invoke-SshCommand` cria um processo `ssh.exe` com
-   variaveis de ambiente **somente naquele processo**:
-   - `SSH_ASKPASS` = caminho do AskPass.exe
-   - `SSH_ASKPASS_REQUIRE` = `force` (forca askpass mesmo com TTY)
-   - `DISPLAY` = `localhost:0` (dummy, exigido pelo OpenSSH)
-   - `SN_SSH_PASS` = a senha
-4. Flags usadas: `-T`, `StrictHostKeyChecking=accept-new`, `UserKnownHostsFile=<pasta_da_filial>\known_hosts`, `GlobalKnownHostsFile=NUL`, `PubkeyAuthentication=no`, `NumberOfPasswordPrompts=1`, `ConnectTimeout=10`, `ServerAliveInterval=15`, `ServerAliveCountMax=2`, `LogLevel=ERROR`, e `--` antes de `user@ip`.
-5. **Validacoes antes de executar:** `Test-MicrosoftSigned` em `ssh.exe` e `csc.exe`; `Test-ValidIpv4` no IP; `Test-ValidSshUser` no usuario (bloqueia injecao de flags); porta em `1..65535`; `Test-ReadOnlyCommand` no comando (somente `exit` ou `show ...` sem metacaracteres).
-6. **Confirmacao antes de compilar:** se `AskPass.exe` nao existir, o script pede confirmacao explicita (`S/N`) antes de rodar `csc.exe` e exibe o SHA-256 apos a compilacao (ou ao reutilizar um `AskPass.exe` existente).
+1. `AskPass.cs` — a 18-line C# program whose only function is to print the
+   contents of the `SN_SSH_PASS` environment variable.
+2. On first run, `csc.exe` (the .NET Framework compiler, a **Microsoft binary
+   already present on Windows**) compiles `AskPass.cs` → `AskPass.exe`.
+3. For each call, `Invoke-SshCommand` creates an `ssh.exe` process with
+   environment variables set **only on that process**:
+   - `SSH_ASKPASS` = path to AskPass.exe
+   - `SSH_ASKPASS_REQUIRE` = `force` (forces askpass even with a TTY)
+   - `DISPLAY` = `localhost:0` (dummy, required by OpenSSH)
+   - `SN_SSH_PASS` = the password
+4. Flags used: `-T`, `StrictHostKeyChecking=accept-new`, `UserKnownHostsFile=<site_folder>\known_hosts`, `GlobalKnownHostsFile=NUL`, `PubkeyAuthentication=no`, `NumberOfPasswordPrompts=1`, `ConnectTimeout=10`, `ServerAliveInterval=15`, `ServerAliveCountMax=2`, `LogLevel=ERROR`, and `--` before `user@ip`.
+5. **Validations before executing:** `Test-MicrosoftSigned` on `ssh.exe` and `csc.exe`; `Test-ValidIpv4` on the IP; `Test-ValidSshUser` on the user (blocks flag injection); port in `1..65535`; `Test-ReadOnlyCommand` on the command (only `exit` or `show ...` without metacharacters).
+6. **Confirmation before compiling:** if `AskPass.exe` does not exist, the script asks for explicit confirmation (`Y/N`) before running `csc.exe` and shows the SHA-256 after compilation (or when reusing an existing `AskPass.exe`).
 
-**Resultado:** autenticacao usuario/senha 100% automatizada, sem digitacao,
-sem instalar nada, sem DLL de terceiros. O `AskPass.exe` e auditavel — o
-codigo-fonte esta no repositorio.
+**Result:** 100% automated user/password authentication, no typing, nothing
+installed, no third-party DLLs. `AskPass.exe` is auditable — its source code
+is in the repository.
 
-### Limitacao conhecida
+### Known limitation
 
-Cada comando `show` abre uma **sessao SSH nova** (~45 conexoes por switch).
-Motivos: simplicidade e robustez (sem sessao persistente para vazar/travar).
-Desvantagens: mais lento e gera mais registros de login nos switches
-(`show ip ssh`, logs AAA). Se o AAA limitar logins ou a coleta ficar lenta,
-das opcoes:
+Each `show` command opens a **new SSH session** (~45 connections per switch).
+Reasons: simplicity and robustness (no persistent session to leak or hang).
+Drawbacks: slower and generates more login records on the switches
+(`show ip ssh`, AAA logs). If AAA rate-limits logins or collection feels
+slow, options are:
 
-- Reduzir a lista `$Comandos`
-- Aumentar `$Paralelismo` (ate o limite de sessoes do AAA)
-- Implementar multiplexacao (`ControlMaster`/`ControlPath` — OpenSSH 10.x no
-  Windows suporta, mas nao foi implementado por complexidade)
-
----
-
-## 6. Paralelismo
-
-`Invoke-EmParalelo` usa **runspace pool** do PowerShell:
-
-- `$Paralelismo = 4` no topo do `Collect-Network.ps1` → 4 switches simultaneos
-  (tanto no scan quanto na coleta)
-- Cada runspace e um processo PowerShell leve dentro do mesmo processo —
-  nao e `Start-Job` (que seria mais pesado)
-- Resultados voltam **na ordem de submissao** (rastreavel por IP)
-- **Timeout por item**: `$MaxSegundosPorItem` — se um switch travar,
-  `$pipe.Stop()` interrompe e a coleta segue
-- Dentro de cada runspace, o scriptblock faz `. SshHelper.ps1` para ter
-  acesso as funcoes (runspaces nao herdam funcoes do script pai)
+- Reduce the `$Comandos` list
+- Increase `$Paralelismo` (up to the AAA session limit)
+- Implement multiplexing (`ControlMaster`/`ControlPath` — OpenSSH 10.x on
+  Windows supports it, but it was not implemented due to complexity)
 
 ---
 
-## 7. Comandos coletados (somente leitura)
+## 6. Parallelism
 
-47 comandos `show` por switch, agrupados:
+`Invoke-EmParalelo` uses the PowerShell **runspace pool**:
 
-- **Versao/identidade:** `show version`, `show inventory`, `show boot`,
+- `$Paralelismo = 4` at the top of `Collect-Network.ps1` → 4 simultaneous
+  switches (both in scan and collection)
+- Each runspace is a lightweight PowerShell process inside the same process —
+  not `Start-Job` (which would be heavier)
+- Results come back **in submission order** (traceable by IP)
+- **Per-item timeout**: `$MaxSegundosPorItem` — if a switch hangs,
+  `$pipe.Stop()` interrupts it and collection continues
+- Inside each runspace, the scriptblock runs `. SshHelper.ps1` to access the
+  functions (runspaces do not inherit functions from the parent script)
+
+---
+
+## 7. Collected commands (read-only)
+
+47 `show` commands per switch, grouped:
+
+- **Version/identity:** `show version`, `show inventory`, `show boot`,
   `show license all`, `show redundancy`
 - **VLANs/IPs:** `show vlan brief`, `show vlan`, `show interfaces status`,
   `show ip interface brief`, `show ip route`, `show ip arp`,
   `show spanning-tree root`
-- **Portas/trunks/EtherChannel:** `show interfaces description`,
+- **Ports/trunks/EtherChannel:** `show interfaces description`,
   `show interfaces trunk`, `show interfaces switchport`,
   `show etherchannel summary`, `show lacp neighbor`,
   `show port-channel summary`
 - **Spanning Tree:** `show spanning-tree summary`, `show spanning-tree detail`,
   `show spanning-tree inconsistentports`, `show spanning-tree mst configuration`
-- **Topologia:** `show cdp neighbors detail`, `show cdp traffic`,
+- **Topology:** `show cdp neighbors detail`, `show cdp traffic`,
   `show lldp neighbors detail`, `show lldp traffic`
-- **Saude/alarmes:** `show logging`, `show logging last 200`, `show environment`,
+- **Health/alarms:** `show logging`, `show logging last 200`, `show environment`,
   `show environment temperature`, `show memory statistics`,
   `show processes cpu sorted`, `show processes memory sorted`,
   `show interfaces counters errors`, `show interfaces counters protocol`,
   `show platform`, `show diagnostic result`
-- **Seguranca:** `show ip access-lists`, `show port-security`,
+- **Security:** `show ip access-lists`, `show port-security`,
   `show dot1x summary`, `show aaa sessions`, `show ip ssh`,
   `show crypto pki certificates`
 - **QoS:** `show mls qos interface`, `show policy-map interface`,
   `show class-map`, `show policy-map`
 
-Comandos invalidos para um IOS especifico geram `[ERRO ao executar: ...]` no
-TXT **sem interromper** a coleta.
+Commands invalid for a specific IOS produce `[ERRO ao executar: ...]` in the
+TXT **without interrupting** the collection.
 
 ---
 
-## 8. FortiGate (coleta manual)
+## 8. FortiGate (manual collection)
 
-Sem automacao — o usuario executa `FortiGate-CLI-Commands.txt` no CLI do
-FortiGate (SSH ou console) e exporta as saidas manualmente. O arquivo cobre:
+No automation — the user runs `FortiGate-CLI-Commands.txt` in the FortiGate
+CLI (SSH or console) and exports the outputs manually. The file covers:
 
-- Identidade/status, HA, hardware
+- Identity/status, HA, hardware
 - Interfaces, IPs, VLANs, ARP
-- Rotas, BGP, OSPF
+- Routes, BGP, OSPF
 - DHCP, DNS, NTP
-- Objetos de politica (enderecos, servicos, grupos, VIPs)
-- Policies de firewall e NAT
-- VPN IPsec/SSL
-- Usuarios/admins, autenticacao
-- Logs, alarmes, SNMP
-- `diagnose` somente-leitura (sem `diagnose debug` nem `diagnose test`)
-- Wireless, DNS/web filter, AV, SSL inspection (se licenciado)
-- Secao opcional de backup (nao read-only basico): recomenda GUI em vez de senha em CLI
+- Policy objects (addresses, services, groups, VIPs)
+- Firewall policies and NAT
+- IPsec/SSL VPN
+- Users/admins, authentication
+- Logs, alarms, SNMP
+- Read-only `diagnose` (no `diagnose debug` or `diagnose test`)
+- Wireless, DNS/web filter, AV, SSL inspection (if licensed)
+- Optional backup section (not basic read-only): recommends the GUI instead
+  of a CLI password
 
 ---
 
-## 9. Seguranca e visibilidade — declaracao honesta
+## 9. Security and visibility — honest statement
 
-**O que este projeto NAO faz:**
+**What this project does NOT do:**
 
-- Nao instala nada no Windows nem nos switches
-- Nao usa DLL/exe de terceiros (apenas binarios Microsoft com assinatura validada + `AskPass.cs` aberto)
-- Nao executa nenhum comando de configuracao — allowlist estrita bloqueia tudo que nao for `exit` ou `show ...` sem metacaracteres
-- Nao altera `%USERPROFILE%\.ssh\known_hosts` (usa `known_hosts` local na pasta da filial) e nao le chaves privadas (`PubkeyAuthentication=no`)
-- Nao altera variaveis de ambiente globais/usuario/maquina no Windows
-- Nao salva senha em arquivo ou log; limpa a senha da memoria em bloco `finally`
-- O HTML gerado e 100% offline, inclui Content-Security-Policy sem rede (`default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';`), `HtmlEncode` em todos os campos e JS local sem `innerHTML` (apenas troca de abas e filtros)
-- Nao se esconde: nao ha ofuscacao, packing, ou tecnicas de evasao
+- Does not install anything on Windows or on the switches
+- Does not use third-party DLL/exe (only signature-validated Microsoft
+  binaries + open `AskPass.cs`)
+- Does not run any configuration command — the strict allowlist blocks
+  anything that is not `exit` or `show ...` without metacharacters
+- Does not touch `%USERPROFILE%\.ssh\known_hosts` (uses a local `known_hosts`
+  inside the site folder) and does not read private keys
+  (`PubkeyAuthentication=no`)
+- Does not change global/user/machine environment variables on Windows
+- Does not save the password to disk or logs; wipes it from memory in a
+  `finally` block
+- The generated HTML is 100% offline, includes a Content-Security-Policy
+  with no network (`default-src 'none'; style-src 'unsafe-inline';
+  script-src 'unsafe-inline';`), `HtmlEncode` on every field and local JS
+  with no `innerHTML` (only tab switching and filters)
+- Does not hide: no obfuscation, packing or evasion techniques
 
-**O que este projeto FAZ (e e visivel):**
+**What this project DOES (and is visible):**
 
-- Abre sessoes SSH nos switches — aparecem em `show ip ssh`, `show logging`,
-  e em sistemas AAA/RADIUS do ambiente
-- Faz ping em ranges de IP (com trava padrao de 1024 IPs) — visivel em NetFlow/IDS se houver
-- Grava arquivos `.txt`/`.csv`/`.html`/`known_hosts` dentro das pastas de filial
-- Se `AskPass.exe` ainda nao existir (e voce confirmar `S`), chama `csc.exe` para compilar um executavel local **nao assinado** (`AskPass.exe`) na pasta do projeto
-- `Run-Collection.bat` usa `powershell -ExecutionPolicy Bypass` apenas no processo atual
+- Opens SSH sessions on the switches — visible in `show ip ssh`,
+  `show logging`, and in the environment's AAA/RADIUS systems
+- Pings IP ranges (default cap of 1024 IPs) — visible in NetFlow/IDS if present
+- Writes `.txt`/`.csv`/`.html`/`known_hosts` files inside the site folders
+- If `AskPass.exe` does not exist yet (and you confirm `Y`), it calls
+  `csc.exe` to compile a local **unsigned** executable (`AskPass.exe`) inside
+  the project folder
+- `Run-Collection.bat` uses `powershell -ExecutionPolicy Bypass` only for the
+  current process
 
-**Implicacao pratica:** se houver monitoramento (SIEM, EDR, NetFlow), a
-atividade **sera registrada**. Para trabalho autorizado, o correto e alinhar
-com o time de seguranca/SOC — nao ha como (nem deve haver) invisibilidade.
+**Practical implication:** if there is monitoring (SIEM, EDR, NetFlow), the
+activity **will be logged**. For authorized work, the correct approach is to
+align with the security team/SOC — invisibility is neither possible nor
+desirable.
 
-**Sobre antivirus/EDR (Windows Defender e corporativos):** **nenhum script
-pode garantir 0 alertas** em todo ambiente EDR. Em particular, chamar `csc.exe`
-via PowerShell para gerar um `.exe` nao assinado (mesmo a partir de 18 linhas
-auditaveis) e uma heuristica classica de EDR (MITRE T1027.004), assim como
-varredura de IPs seguida de autenticacao SSH. Por isso o projeto exige
-confirmacao antes de compilar, exibe o SHA-256 do `AskPass.exe` (para
-auditoria/allowlist junto ao SOC) e recomenda testar primeiro em um range pequeno.
+**About antivirus/EDR (Windows Defender and corporate ones):** **no script
+can guarantee zero alerts** in every EDR environment. In particular, calling
+`csc.exe` via PowerShell to generate an unsigned `.exe` (even from 18
+auditable lines) is a classic EDR heuristic (MITRE T1027.004), just like IP
+scanning followed by SSH authentication. That is why the project requires
+confirmation before compiling, shows the `AskPass.exe` SHA-256 (for
+audit/allowlisting with the SOC) and recommends testing on a small range
+first.
 
 ---
 
-## 10. Uso passo a passo
+## 10. Step-by-step usage
 
-### Setup unico (na VM/jump host)
+### One-time setup (on the VM/jump host)
 
 ```powershell
-# 1. Copiar a pasta scan-redes\ para o computador (uma vez)
-# 2. Criar uma pasta por filial dentro de .\sites\
-#    Ex: sites\FILIAL_SP\config.ps1  (copie de sites\EXAMPLE_A\)
-# 3. Editar cada config.ps1:
-#      $Planta    = "FILIAL_SP"
+# 1. Copy the scan-it-ot-network\ folder to the machine (once)
+# 2. Create one folder per site inside .\sites\
+#    E.g.: sites\SITE_SP\config.ps1  (copy from sites\EXAMPLE_A\)
+# 3. Edit each config.ps1:
+#      $Planta    = "SITE_SP"
 #      $IpInicio  = "192.168.10.1"
 #      $IpFim     = "192.168.10.50"
 #      $SshPort   = 22
-#      (opcional) $IpsColetar = @("192.168.10.2","192.168.10.5")
-#      (opcional) $Comandos   = @("show version", ...)
+#      (optional) $IpsColetar = @("192.168.10.2","192.168.10.5")
+#      (optional) $Comandos   = @("show version", ...)
 ```
 
-### Execucao
+### Execution
 
 ```
-Duplo-clique em Run-Collection.bat
-  -> pede Usuario SSH
-  -> pede Senha SSH (1x, vale para todas as filiais)
-  -> processa cada filial: scan -> coleta (4 paralelo) -> txt + html
+Double-click Run-Collection.bat
+  -> asks for SSH User
+  -> asks for SSH Password (once, valid for all sites)
+  -> processes each site: scan -> collection (4 parallel) -> txt + html
 ```
 
-### Saidas por filial (dentro de `sites\<NOME>\`)
+### Outputs per site (inside `sites\<NAME>\`)
 
-- `Switches_Alive_<PLANTA>.csv`
+- `Switches_Alive_<SITE>.csv`
 - `Inventory_<SITE>.txt`
 - `NetworkMap_<SITE>.html`
 
-### Proximo passo (fora do script)
+### Next step (outside the script)
 
-Enviar ao Copilot: `Inventory_<SITE>.txt` + `NetworkMap_<SITE>.html` +
-saidas do FortiGate → pedir diagrama 3D refinado com IPs/VLANs/topologia.
+Send to Copilot: `Inventory_<SITE>.txt` + `NetworkMap_<SITE>.html` +
+FortiGate outputs → ask for a refined 3D diagram with IPs/VLANs/topology.
 
 ---
 
 ## 11. Troubleshooting
 
-| Sintoma | Provavel causa / acao |
+| Symptom | Likely cause / action |
 |---|---|
-| `SshOk = False` em todos | Usuario/senha invalidos; `ip ssh` desabilitado; ACL/firewall na porta 22; verifique `show ip ssh` no switch |
-| Ping OK mas SSH falha | Auth AAA/RADIUS negando; usuario sem privilegio de leitura |
-| `AskPass.exe nao compila` | `csc.exe` ausente — improvavel no Server 2025; verifique `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe` |
-| `ssh.exe nao encontrado` | OpenSSH Client ausente — em Server 2025 ja vem; verifique `C:\Windows\System32\OpenSSH\ssh.exe` |
-| Switch coleta parcial | Comandos invalidos naquele IOS — ajuste `$Comandos` no `config.ps1` |
-| Switch "trava" | Timeout automatico (`$MaxMinPorSwitch`, padrao 20 min) interrompe e segue |
-| Lentidao na coleta | ~45 sessoes SSH por switch; reduza `$Comandos` ou aumente `$Paralelismo` (ate limite do AAA) |
-| `Runspace falhou para 'x.x.x.x'` | Falha interna no worker — veja a mensagem; geralmente sessao SSH caiu |
-| Senha pedida 2x (fluxo individual) | Normal: uma na Etapa 1, outra na Etapa 2 |
-| No coletor, senha pedida 1x | Correto — vale para todas as filiais |
+| `SshOk = False` on all | Invalid user/password; `ip ssh` disabled; ACL/firewall on port 22; check `show ip ssh` on the switch |
+| Ping OK but SSH fails | AAA/RADIUS denying auth; user without read privilege |
+| `AskPass.exe does not compile` | `csc.exe` missing — unlikely on Server 2025; check `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe` |
+| `ssh.exe not found` | OpenSSH Client missing — built into Server 2025; check `C:\Windows\System32\OpenSSH\ssh.exe` |
+| Switch partially collected | Commands invalid on that IOS — adjust `$Comandos` in `config.ps1` |
+| Switch "hangs" | Automatic timeout (`$MaxMinPorSwitch`, default 20 min) interrupts and continues |
+| Slow collection | ~45 SSH sessions per switch; reduce `$Comandos` or increase `$Paralelismo` (up to AAA limit) |
+| `Runspace failed for 'x.x.x.x'` | Internal worker failure — see the message; usually the SSH session dropped |
+| Password asked twice (individual flow) | Normal: once in Step 1, once in Step 2 |
+| In the collector, password asked once | Correct — valid for all sites |
 
 ---
 
-## 12. Personalizacao
+## 12. Customization
 
-- **Nova filial:** copiar `sites\EXAMPLE_A\` → renomear → editar `config.ps1`
-- **Novo range:** `$IpInicio`/`$IpFim` no `config.ps1`
-- **Subconjunto:** `$IpsColetar = @("ip1","ip2")` no `config.ps1`
-- **Comandos custom:** `$Comandos = @(...)` no `config.ps1` (sobrescreve o padrao)
-- **Paralelismo:** `$Paralelismo = 4` no topo do `Collect-Network.ps1`
-- **Timeouts:** `$TimeoutCmd` (30s/comando), `$TimeoutConexao` (10s),
-  `$MaxMinPorSwitch` (20 min/dispositivo)
-- **Range CIDR** (`10.0.0.0/24`): nao suportado nativamente — expandir antes
-  ou adaptar `ConvertFrom-IpRange`
-
----
-
-## 13. Limitacoes conhecidas
-
-1. **Sem teste real em Cisco** — a logica foi validada (parse, runspaces,
-   askpass, geracao HTML), mas o primeiro contato com um switch real pode
-   exigir ajustes (ex.: IOS muito antigo com algoritmos SSH legados,
-   banners/MOTD grandes, AAA com rate-limit de logins).
-2. **Uma sessao SSH por comando** — ~45 logins por switch; pode ser lento
-   em switches com AAA rigoroso.
-3. **Sem multiplexacao de conexao** — `ControlMaster` existe no OpenSSH
-   mas nao foi implementado (complexidade vs. beneficio).
-4. **Range apenas IP-inicial/IP-final** — sem notacao CIDR.
-5. **FortiGate manual** — sem automacao (decisao do usuario).
-6. **HTML 2D e semi-pronto** — o refinamento para 3D e feito no Copilot.
-7. **`AskPass.exe` nao e assinado digitalmente** — depende de `csc.exe` do .NET
-   Framework na primeira compilacao (mediante confirmacao do usuario). Por ser
-   um `.exe` nao assinado, pode exigir excecao/aprovacao do time de seguranca
-   em ambientes com AppLocker, WDAC ou EDR restritivo.
+- **New site:** copy `sites\EXAMPLE_A\` → rename → edit `config.ps1`
+- **New range:** `$IpInicio`/`$IpFim` in `config.ps1`
+- **Subset:** `$IpsColetar = @("ip1","ip2")` in `config.ps1`
+- **Custom commands:** `$Comandos = @(...)` in `config.ps1` (overrides the default)
+- **Parallelism:** `$Paralelismo = 4` at the top of `Collect-Network.ps1`
+- **Timeouts:** `$TimeoutCmd` (30s/command), `$TimeoutConexao` (10s),
+  `$MaxMinPorSwitch` (20 min/device)
+- **CIDR range** (`10.0.0.0/24`): not natively supported — expand beforehand
+  or adapt `ConvertFrom-IpRange`
 
 ---
 
-## 14. Roadmap / ideias futuras
+## 13. Known limitations
 
-- Suporte a range CIDR (`10.0.0.0/24`)
-- Multiplexacao SSH (`ControlMaster`/`ControlPath`) para 1 login por switch
-- Exportacao dos dados para JSON/YAML estruturado
-- Geracao automatica do diagrama 3D (Three.js/mermaid)
-- Suporte a NX-OS / IOS-XR (`show interface status`, `show vlan brief` etc.)
-- Teste de conectividade SSH antes da coleta completa (dry-run)
-- Relatorio de diff entre coletas (o que mudou desde a ultima vez)
+1. **No real Cisco testing yet** — the logic was validated (parsing,
+   runspaces, askpass, HTML generation), but first contact with a real
+   switch may require adjustments (e.g., very old IOS with legacy SSH
+   algorithms, large banners/MOTD, AAA with login rate-limiting).
+2. **One SSH session per command** — ~45 logins per switch; can be slow on
+   switches with strict AAA.
+3. **No connection multiplexing** — `ControlMaster` exists in OpenSSH but
+   was not implemented (complexity vs. benefit).
+4. **Range only start-IP/end-IP** — no CIDR notation.
+5. **Manual FortiGate** — no automation (user decision).
+6. **2D HTML is semi-finished** — refinement to 3D is done in Copilot.
+7. **`AskPass.exe` is not digitally signed** — depends on the .NET Framework
+   `csc.exe` for first compilation (after user confirmation). Being an
+   unsigned `.exe`, it may require an exception/approval from the security
+   team in environments with AppLocker, WDAC or restrictive EDR.
+
+---
+
+## 14. Roadmap / future ideas
+
+- CIDR range support (`10.0.0.0/24`)
+- SSH multiplexing (`ControlMaster`/`ControlPath`) for 1 login per switch
+- Export data to structured JSON/YAML
+- Automatic 3D diagram generation (Three.js/mermaid)
+- NX-OS / IOS-XR support (`show interface status`, `show vlan brief`, etc.)
+- SSH connectivity test before full collection (dry-run)
+- Diff report between collections (what changed since last time)
