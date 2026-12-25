@@ -1,11 +1,11 @@
-# Artefato gerado em tempo de execucao (compilado pelo csc.exe)
+# Runtime artifact (compiled by csc.exe)
 AskPass.exe
 
-# Chaves de host SSH locais do projeto/filiais (nao toca em ~/.ssh)
+# Local per-site SSH host keys (does not touch ~/.ssh)
 known_hosts
 
-# Saidas de execucao
+# Run outputs
 Switches_Alive_*.csv
-Inventario_*.txt
-MapaRede_*.html
-!docs/MapaRede_EXEMPLO_IT_OT.html
+Inventory_*.txt
+NetworkMap_*.html
+!docs/NetworkMap_EXAMPLE_IT_OT.html

@@ -13,9 +13,9 @@ uma empresa, de forma **automatizada e somente-leitura**, com switches
 
 O produto final de cada filial e:
 
-- `Inventario_<PLANTA>.txt` — relatorio completo com todas as saidas de
+- `Inventory_<SITE>.txt` — relatorio completo com todas as saidas de
   comandos `show` de todos os switches, organizado por dispositivo
-- `MapaRede_<PLANTA>.html` — mapa 2D semi-pronto (cards por switch, VLANs,
+- `NetworkMap_<SITE>.html` — mapa 2D semi-pronto (cards por switch, VLANs,
   alertas, topologia SVG) para ser refinado no Copilot
 - `Switches_Alive_<PLANTA>.csv` — resultado do scan (ping + login SSH por IP)
 
@@ -36,26 +36,26 @@ Requisitos levantados ao longo do projeto — **todos obrigatorios**:
 | 3 | **Nao pode usar DLL/binario de terceiros** (risco com Defender) | SSH.NET/Posh-SSH removidos; usa apenas `ssh.exe` e `csc.exe` Microsoft |
 | 4 | Tudo precisa ser **read-only**, inclusive no Windows | Allowlist estrita (`exit` / `show ...`) no codigo; `known_hosts` local na pasta do projeto/filial (nao toca em `~/.ssh`); `PubkeyAuthentication=no`; nao altera env vars globais |
 | 5 | Coleta precisa ser **paralela** (4 switches por vez) | Runspace pool com 4 workers simultaneos |
-| 6 | Scripts copiados **1x** para o computador, **1 pasta por filial** | `filiais\<NOME>\config.ps1` por planta; saidas e `known_hosts` dentro de cada pasta |
-| 7 | Um unico `.bat` que pede usuario/senha e faz tudo | `Rodar-Coleta.bat` → `Coletar-Rede.ps1` |
+| 6 | Scripts copiados **1x** para o computador, **1 pasta por filial** | `sites\<NOME>\config.ps1` por planta; saidas e `known_hosts` dentro de cada pasta |
+| 7 | Um unico `.bat` que pede usuario/senha e faz tudo | `Run-Collection.bat` → `Collect-Network.ps1` |
 | 8 | Customizavel para qualquer rede | Bloco `CONFIGURACAO` / `config.ps1` por filial |
-| 9 | Usuario pre-definido, so digitar senha | `$SshUserPadrao` opcional no topo de `Coletar-Rede.ps1` (ou `$SshUser` nos scripts individuais); senha sempre pedida interativamente |
+| 9 | Usuario pre-definido, so digitar senha | `$SshUserPadrao` opcional no topo de `Collect-Network.ps1` (ou `$SshUser` nos scripts individuais); senha sempre pedida interativamente |
 
 ---
 
 ## 3. Arquitetura
 
 ```
-Rodar-Coleta.bat
+Run-Collection.bat
       |
       v
-Coletar-Rede.ps1  (orquestrador)
-  |-- le filiais\*\config.ps1  (planta, range de IPs, porta)
+Collect-Network.ps1  (orquestrador)
+  |-- le sites\*\config.ps1  (planta, range de IPs, porta)
   |-- pede usuario + senha SSH UMA vez
   |-- para cada filial:
   |     ETAPA 1 - scan paralelo: ping + login SSH por IP  -> Switches_Alive_<P>.csv
-  |     ETAPA 2 - coleta paralela (4 workers): ~45 'show' -> Inventario_<P>.txt
-  |     ETAPA 3 - Gerar-MapaHtml.ps1                    -> MapaRede_<P>.html
+  |     ETAPA 2 - coleta paralela (4 workers): ~45 'show' -> Inventory_<P>.txt
+  |     ETAPA 3 - Generate-NetworkMap.ps1                    -> NetworkMap_<P>.html
   |
   v
 SshHelper.ps1  (funcoes SSH)
@@ -68,7 +68,7 @@ SshHelper.ps1  (funcoes SSH)
 ### Fluxo alternativo (scripts individuais)
 
 `Scan-Switches.ps1` (Etapa 1) → `Collect-SwitchInfo.ps1` (Etapa 2) →
-`Gerar-MapaHtml.ps1` (automático). Mesmo motor SSH, execucao sequencial,
+`Generate-NetworkMap.ps1` (automático). Mesmo motor SSH, execucao sequencial,
 util para testar uma filial isolada.
 
 ---
@@ -77,19 +77,19 @@ util para testar uma filial isolada.
 
 | Arquivo | Papel |
 |---|---|
-| `Rodar-Coleta.bat` | Atalho de duplo-clique que chama o orquestrador |
-| `Coletar-Rede.ps1` | Orquestrador: loop de filiais, login unico (limpo em `finally`), paralelismo 4, trava de 1024 IPs, timeouts, gera HTML in-process |
+| `Run-Collection.bat` | Atalho de duplo-clique que chama o orquestrador |
+| `Collect-Network.ps1` | Orquestrador: loop de filiais, login unico (limpo em `finally`), paralelismo 4, trava de 1024 IPs, timeouts, gera HTML in-process |
 | `SshHelper.ps1` | Verificacao de assinatura Microsoft (`ssh.exe`/`csc.exe`), validacao IPv4/usuario/porta, allowlist read-only, `ConvertFrom-IpRange`, `Initialize-AskPass` (com confirmacao), `Invoke-SshCommand` com `known_hosts` local e `PubkeyAuthentication=no` |
 | `AskPass.cs` | Fonte do helper de senha (18 linhas) — unica funcao: imprimir `SN_SSH_PASS` |
 | `AskPass.exe` | **Gerado** mediante confirmacao (gitignored); executavel local NAO assinado, compilado pelo `csc.exe` Microsoft |
 | `Scan-Switches.ps1` | Etapa 1 individual: ping + handshake SSH por IP → CSV |
 | `Collect-SwitchInfo.ps1` | Etapa 2 individual: coleta sequencial (allowlist read-only) → TXT + HTML in-process |
-| `Gerar-MapaHtml.ps1` | Parseia o TXT e gera o HTML 2D interativo offline e **bilingue (PT-BR / EN)** na pasta da filial (`-OutputDir`, `-Lang pt\|en`): canvas 2D hierarquico **sem sobreposicao** com **6 temas** (Azul Escuro, Escuro Preto OLED, Escuro Cinza, Escuro Industrial OT, Claro Branco e Claro Cinza Suave), zoom no scroll do mouse centrado no cursor, tooltip flutuante no mouse-over (dados do switch + portas + VLANs), opcao de ocultar o painel direito p/ tela cheia (F11), drag-and-drop lateral, destaque por VLAN, JSON `#topo-data` p/ Copilot e 10 abas filtraveis |
-| `FortiGate-CLI-Comandos.txt` | Comandos CLI somente-leitura do FortiGate para coleta **manual** (sem `config`/`debug`) |
+| `Generate-NetworkMap.ps1` | Parseia o TXT e gera o HTML 2D interativo offline e **bilingue (PT-BR / EN)** na pasta da filial (`-OutputDir`, `-Lang pt\|en`): canvas 2D hierarquico **sem sobreposicao** com **6 temas** (Azul Escuro, Escuro Preto OLED, Escuro Cinza, Escuro Industrial OT, Claro Branco e Claro Cinza Suave), zoom no scroll do mouse centrado no cursor, tooltip flutuante no mouse-over (dados do switch + portas + VLANs), opcao de ocultar o painel direito p/ tela cheia (F11), drag-and-drop lateral, destaque por VLAN, JSON `#topo-data` p/ Copilot e 10 abas filtraveis |
+| `FortiGate-CLI-Commands.txt` | Comandos CLI somente-leitura do FortiGate para coleta **manual** (sem `config`/`debug`) |
 | `known_hosts` | **Gerado** localmente em cada pasta de filial (gitignored); evita alterar `%USERPROFILE%\.ssh\known_hosts` |
-| `filiais\<NOME>\config.ps1` | Config por filial: `$Planta`, `$IpInicio`, `$IpFim`, `$SshPort`, opcionais `$IpsColetar`/`$Comandos` |
+| `sites\<NOME>\config.ps1` | Config por filial: `$Planta`, `$IpInicio`, `$IpFim`, `$SshPort`, opcionais `$IpsColetar`/`$Comandos` |
 | `README.md` | Documentacao resumida (quickstart) |
-| `README-DETALHADO.md` | Este documento |
+| `README-Detailed.md` | Este documento |
 
 ---
 
@@ -152,7 +152,7 @@ das opcoes:
 
 `Invoke-EmParalelo` usa **runspace pool** do PowerShell:
 
-- `$Paralelismo = 4` no topo do `Coletar-Rede.ps1` → 4 switches simultaneos
+- `$Paralelismo = 4` no topo do `Collect-Network.ps1` → 4 switches simultaneos
   (tanto no scan quanto na coleta)
 - Cada runspace e um processo PowerShell leve dentro do mesmo processo —
   nao e `Start-Job` (que seria mais pesado)
@@ -199,7 +199,7 @@ TXT **sem interromper** a coleta.
 
 ## 8. FortiGate (coleta manual)
 
-Sem automacao — o usuario executa `FortiGate-CLI-Comandos.txt` no CLI do
+Sem automacao — o usuario executa `FortiGate-CLI-Commands.txt` no CLI do
 FortiGate (SSH ou console) e exporta as saidas manualmente. O arquivo cobre:
 
 - Identidade/status, HA, hardware
@@ -237,7 +237,7 @@ FortiGate (SSH ou console) e exporta as saidas manualmente. O arquivo cobre:
 - Faz ping em ranges de IP (com trava padrao de 1024 IPs) — visivel em NetFlow/IDS se houver
 - Grava arquivos `.txt`/`.csv`/`.html`/`known_hosts` dentro das pastas de filial
 - Se `AskPass.exe` ainda nao existir (e voce confirmar `S`), chama `csc.exe` para compilar um executavel local **nao assinado** (`AskPass.exe`) na pasta do projeto
-- `Rodar-Coleta.bat` usa `powershell -ExecutionPolicy Bypass` apenas no processo atual
+- `Run-Collection.bat` usa `powershell -ExecutionPolicy Bypass` apenas no processo atual
 
 **Implicacao pratica:** se houver monitoramento (SIEM, EDR, NetFlow), a
 atividade **sera registrada**. Para trabalho autorizado, o correto e alinhar
@@ -259,8 +259,8 @@ auditoria/allowlist junto ao SOC) e recomenda testar primeiro em um range pequen
 
 ```powershell
 # 1. Copiar a pasta scan-redes\ para o computador (uma vez)
-# 2. Criar uma pasta por filial dentro de .\filiais\
-#    Ex: filiais\FILIAL_SP\config.ps1  (copie de filiais\EXEMPLO_A\)
+# 2. Criar uma pasta por filial dentro de .\sites\
+#    Ex: sites\FILIAL_SP\config.ps1  (copie de sites\EXAMPLE_A\)
 # 3. Editar cada config.ps1:
 #      $Planta    = "FILIAL_SP"
 #      $IpInicio  = "192.168.10.1"
@@ -273,21 +273,21 @@ auditoria/allowlist junto ao SOC) e recomenda testar primeiro em um range pequen
 ### Execucao
 
 ```
-Duplo-clique em Rodar-Coleta.bat
+Duplo-clique em Run-Collection.bat
   -> pede Usuario SSH
   -> pede Senha SSH (1x, vale para todas as filiais)
   -> processa cada filial: scan -> coleta (4 paralelo) -> txt + html
 ```
 
-### Saidas por filial (dentro de `filiais\<NOME>\`)
+### Saidas por filial (dentro de `sites\<NOME>\`)
 
 - `Switches_Alive_<PLANTA>.csv`
-- `Inventario_<PLANTA>.txt`
-- `MapaRede_<PLANTA>.html`
+- `Inventory_<SITE>.txt`
+- `NetworkMap_<SITE>.html`
 
 ### Proximo passo (fora do script)
 
-Enviar ao Copilot: `Inventario_<PLANTA>.txt` + `MapaRede_<PLANTA>.html` +
+Enviar ao Copilot: `Inventory_<SITE>.txt` + `NetworkMap_<SITE>.html` +
 saidas do FortiGate → pedir diagrama 3D refinado com IPs/VLANs/topologia.
 
 ---
@@ -311,11 +311,11 @@ saidas do FortiGate → pedir diagrama 3D refinado com IPs/VLANs/topologia.
 
 ## 12. Personalizacao
 
-- **Nova filial:** copiar `filiais\EXEMPLO_A\` → renomear → editar `config.ps1`
+- **Nova filial:** copiar `sites\EXAMPLE_A\` → renomear → editar `config.ps1`
 - **Novo range:** `$IpInicio`/`$IpFim` no `config.ps1`
 - **Subconjunto:** `$IpsColetar = @("ip1","ip2")` no `config.ps1`
 - **Comandos custom:** `$Comandos = @(...)` no `config.ps1` (sobrescreve o padrao)
-- **Paralelismo:** `$Paralelismo = 4` no topo do `Coletar-Rede.ps1`
+- **Paralelismo:** `$Paralelismo = 4` no topo do `Collect-Network.ps1`
 - **Timeouts:** `$TimeoutCmd` (30s/comando), `$TimeoutConexao` (10s),
   `$MaxMinPorSwitch` (20 min/dispositivo)
 - **Range CIDR** (`10.0.0.0/24`): nao suportado nativamente — expandir antes

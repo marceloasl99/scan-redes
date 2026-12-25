@@ -1,29 +1,31 @@
 <#
 ================================================================================
- COLETAR-REDE.PS1 - ORQUESTRADOR (TODAS AS FILIAIS, 1 LOGIN, 4 EM PARALELO)
+ COLLECT-NETWORK.PS1 - ORCHESTRATOR (ALL SITES, 1 LOGIN, 4 IN PARALLEL)
 ================================================================================
- Fluxo:
-  1. Le todas as subpastas de .\filiais\ que contenham um arquivo config.ps1
-  2. Pede usuario (ou usa $SshUserPadrao) e senha SSH UMA unica vez
-  3. Para cada filial:
-       a) ETAPA 1 - ping + teste de login SSH em cada IP do range (paralelo)
-       b) ETAPA 2 - coleta dos comandos 'show' em cada switch (4 por vez)
-       c) Gera Inventario_<PLANTA>.txt e MapaRede_<PLANTA>.html na pasta da filial
+ Flow:
+  1. Reads every subfolder of .\sites\ containing a config.ps1 file
+  2. Asks for user (or uses $SshUserPadrao) and SSH password ONCE
+  3. For each site:
+       a) STEP 1 - ping + SSH login test on each IP in the range (parallel)
+       b) STEP 2 - collects 'show' commands on each switch (4 at a time)
+       c) Generates Inventory_<PLANTA>.txt and NetworkMap_<PLANTA>.html
+          inside the site folder
 
- Garantias de seguranca:
-  - Somente leitura nos switches: apenas 'exit' e 'show ...' validados por allowlist
-  - Nada e instalado; usa apenas ssh.exe (e csc.exe, se preciso) com assinatura
-    Microsoft verificada
-  - Nao altera ~/.ssh/known_hosts, nao usa chaves privadas do usuario, nao altera
-    variaveis de ambiente globais do Windows e grava apenas dentro de .\filiais\
-  - Senha fica apenas em memoria durante a execucao (limpa em finally)
-  - Atividade fica visivel nos logs do switch e em EDR/SIEM (uso autorizado)
+ Security guarantees:
+  - Read-only on switches: only 'exit' and 'show ...' validated by allowlist
+  - Nothing is installed; uses only ssh.exe (and csc.exe, if needed) with
+    verified Microsoft signature
+  - Does not touch ~/.ssh/known_hosts, does not use the user's private keys,
+    does not change global Windows environment variables and writes only
+    inside .\sites\
+  - Password stays only in memory during execution (wiped in finally)
+  - Activity remains visible in switch logs and EDR/SIEM (authorized use)
 ================================================================================
 #>
 
 $ErrorActionPreference = "Stop"
 $PastaRaiz       = $PSScriptRoot
-$PastaFiliais    = Join-Path $PastaRaiz "filiais"
+$PastaSites      = Join-Path $PastaRaiz "sites"
 $SshUserPadrao   = ""    # OPCIONAL: pre-defina o usuario aqui para digitar so a senha
 $Paralelismo     = 4     # switches simultaneos na coleta (e no scan SSH)
 $TimeoutCmd      = 30    # segundos por comando 'show'
@@ -186,17 +188,17 @@ $AskPassExe = Initialize-AskPass -WorkDir $PastaRaiz
 Write-Host "ssh.exe : $SshExe (assinatura Microsoft OK)"
 Write-Host "askpass : $AskPassExe"
 
-if (-not (Test-Path -LiteralPath $PastaFiliais)) {
-    Write-Host "ERRO: pasta '$PastaFiliais' nao encontrada." -ForegroundColor Red
+if (-not (Test-Path -LiteralPath $PastaSites)) {
+    Write-Host "ERRO: pasta '$PastaSites' nao encontrada." -ForegroundColor Red
     Write-Host "Crie-a e coloque uma subpasta por filial, cada uma com um config.ps1" -ForegroundColor Yellow
     exit 1
 }
 
-$filiais = @(Get-ChildItem -LiteralPath $PastaFiliais -Directory |
+$filiais = @(Get-ChildItem -LiteralPath $PastaSites -Directory |
     Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName "config.ps1") })
 
 if ($filiais.Count -eq 0) {
-    Write-Host "ERRO: nenhuma filial com config.ps1 encontrada em $PastaFiliais" -ForegroundColor Red
+    Write-Host "ERRO: nenhuma filial com config.ps1 encontrada em $PastaSites" -ForegroundColor Red
     exit 1
 }
 
@@ -288,7 +290,7 @@ try {
 
         Write-Host "`n[ETAPA 2] Coletando $($alvos.Count) switch(es), $Paralelismo por vez..." -ForegroundColor Cyan
 
-        $txtPath = Join-Path $filial.FullName "Inventario_$PlantaFile.txt"
+        $txtPath = Join-Path $filial.FullName "Inventory_$PlantaFile.txt"
         $cab = ("=" * 80) + "`n INVENTARIO DE REDE - $Planta`n Gerado em: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')`n Fonte: coleta automatica via SSH (show, somente leitura)`n" + ("=" * 80)
         Set-Content -LiteralPath $txtPath -Value $cab -Encoding UTF8
 
@@ -320,7 +322,7 @@ try {
         Write-Host "  Relatorio: $txtPath" -ForegroundColor Green
 
         # ---------------- ETAPA 3: HTML (in-process) ----------------
-        $htmlScript = Join-Path $PastaRaiz "Gerar-MapaHtml.ps1"
+        $htmlScript = Join-Path $PastaRaiz "Generate-NetworkMap.ps1"
         if (Test-Path -LiteralPath $htmlScript) {
             & $htmlScript -Planta $Planta -TxtPath $txtPath -OutputDir $filial.FullName
         }

@@ -13,8 +13,8 @@
   - Mesma configuracao (planta, usuario) da Etapa 1.
 
  RESULTADO:
-  - Inventario_<PLANTA>.txt   -> relatorio completo organizado
-  - MapaRede_<PLANTA>.html    -> gerado automaticamente ao final (visao 2D)
+  - Inventory_<PLANTA>.txt   -> relatorio completo organizado
+  - NetworkMap_<PLANTA>.html -> gerado automaticamente ao final (visao 2D)
 ================================================================================
 #>
 
@@ -112,7 +112,7 @@ $PastaSaida = $PSScriptRoot
 
 . (Join-Path $PastaSaida 'SshHelper.ps1')
 $PlantaFile = ConvertTo-SafeFileName $Planta
-$ArquivoTxt = Join-Path $PastaSaida "Inventario_$PlantaFile.txt"
+$ArquivoTxt = Join-Path $PastaSaida "Inventory_$PlantaFile.txt"
 $CsvEntrada = Join-Path $PastaSaida "Switches_Alive_$PlantaFile.csv"
 $KnownHosts = Join-Path $PastaSaida "known_hosts"
 
@@ -248,7 +248,7 @@ $(if ($falhas.Count -gt 0) { ($falhas | ForEach-Object { "  - $_" }) -join "`n" 
     }
 
     # ------------------------- GERAR HTML (in-process) ------------------------
-    $htmlScript = Join-Path $PastaSaida "Gerar-MapaHtml.ps1"
+    $htmlScript = Join-Path $PastaSaida "Generate-NetworkMap.ps1"
     if (Test-Path -LiteralPath $htmlScript) {
         Write-Host ""
         Write-Host "Gerando mapa HTML..." -ForegroundColor Cyan
