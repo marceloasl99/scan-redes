@@ -12,7 +12,7 @@ Fully **read-only** and **installs nothing on Windows** — it uses only native 
 
 ## Preview — Interactive 2D Map
 
-> Screenshots generated from a fictitious example scenario (`2` FortiGates HA + `30` Cisco IT/OT switches + `15` VLANs + `36` port-to-port links).
+> Screenshots generated from a fictitious example scenario (`2` FortiGates HA + `30` Cisco IT/OT switches + `15` VLANs + `36` port-to-port links). **[Open the full interactive example →](docs/MapaRede_EXEMPLO_IT_OT.html)** (works offline, just open in a browser).
 
 ### 1. Hierarchical overview — Dark Navy (NOC) theme
 Automatic layers (`Firewalls/Gateways → Core → IT/OT Distribution → IT/OT Access → APs/Endpoints`), zero box overlap and fan-out port/cable anchoring.

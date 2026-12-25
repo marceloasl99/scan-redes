@@ -8,3 +8,4 @@ known_hosts
 Switches_Alive_*.csv
 Inventario_*.txt
 MapaRede_*.html
+!docs/MapaRede_EXEMPLO_IT_OT.html
