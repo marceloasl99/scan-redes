@@ -89,11 +89,12 @@ Etapa 1                          Etapa 2                         Pos-processamen
 ### Pre-requisitos
 
 - Windows Server 2025 (ou Windows 10/11) com PowerShell 5.1+ e .NET Framework
-- **Nada precisa ser instalado** — usa somente binarios Microsoft nativos: `ssh.exe` (OpenSSH inbox) e `csc.exe` (.NET Framework) para compilar o `AskPass.exe` na primeira execucao
-- O `AskPass.exe` e gerado a partir do `AskPass.cs` (15 linhas, codigo aberto no repo) cuja unica funcao e imprimir a senha via variavel de ambiente — auditable por qualquer um
-- A coleta e **100% somente-leitura**: apenas comandos `show`/`display` nos switches e `get` no FortiGate; nenhum comando de configuracao e executado
-- **Visibilidade:** as sessoes SSH aparecem nos logs do switch (`show ip ssh`, `show logging`) e em monitoramento de rede — comportamento esperado de um inventario autorizado
-- Usuario SSH valido nos switches com privilegio de leitura (ideal: privilege 15)
+- **Nada precisa ser instalado** — usa somente binarios Microsoft nativos com assinatura verificada: `ssh.exe` (OpenSSH inbox) e `csc.exe` (.NET Framework, mediante confirmacao) para compilar o `AskPass.exe`
+- O `AskPass.exe` (nao assinado) e gerado a partir do `AskPass.cs` (18 linhas, codigo aberto no repo) e tem seu SHA-256 exibido para auditoria/allowlist com SecOps
+- A coleta e **100% somente-leitura**: allowlist estrita bloqueia qualquer comando que nao seja `exit` ou `show ...` sem metacaracteres nos switches; no FortiGate, somente comandos `get`/`show`/`diagnose` de leitura
+- **Isolamento no Windows:** usa `known_hosts` local na pasta da filial (nao toca em `%USERPROFILE%\.ssh\`), desabilita chaves privadas (`PubkeyAuthentication=no`), nao altera variaveis de ambiente globais e limpa a senha em `finally`
+- **Visibilidade / EDR:** nenhum script pode garantir 0 alertas em EDRs corporativos (varredura de IPs, SSH e compilacao via `csc.exe` podem gerar alertas). Alinhe com o SOC/seguranca antes de rodar em producao
+- Usuario SSH valido nos switches com privilegio de leitura
 - `ip ssh` habilitado nos switches e porta 22 liberada na rede
 - Permissao de leitura na rede (trafego passa por firewalls/ACLs)
 
@@ -123,7 +124,7 @@ Comandos invalidos para um IOS especifico geram erro no log **sem interromper** 
 
 ### Coleta do FortiGate (manual)
 
-Nao ha automacao — voce executa os comandos de `FortiGate-CLI-Comandos.txt` direto no CLI do FortiGate (SSH ou console) e exporta as saidas manualmente. O arquivo inclui secoes de identidade, interfaces, rotas/BGP/OSPF, DHCP/DNS, politicas, VPN, usuarios, logs e um backup completo de config (`execute backup full-config`).
+Nao ha automacao — voce executa os comandos de `FortiGate-CLI-Comandos.txt` direto no CLI do FortiGate (SSH ou console) e exporta as saidas manualmente. O arquivo inclui secoes somente-leitura de identidade, interfaces, rotas/BGP/OSPF, DHCP/DNS, politicas, VPN, usuarios, logs e diagnostico (sem comandos `config` ou `diagnose debug`).
 
 ### Solucao de problemas
 

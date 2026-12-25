@@ -1,6 +1,9 @@
 # Artefato gerado em tempo de execucao (compilado pelo csc.exe)
 AskPass.exe
 
+# Chaves de host SSH locais do projeto/filiais (nao toca em ~/.ssh)
+known_hosts
+
 # Saidas de execucao
 Switches_Alive_*.csv
 Inventario_*.txt

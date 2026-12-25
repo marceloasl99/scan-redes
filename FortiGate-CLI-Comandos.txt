@@ -3,15 +3,14 @@
 ================================================================================
  Como usar:
   1. Acesse o FortiGate via SSH ou console (FortiOS CLI).
-  2. Copie os comandos de cada secao e cole um a um (ou em lote, se o seu
-     cliente permitir). Todos sao 'get'/'diagnose'/'show' = somente leitura.
-  3. Para exportar a saida de um comando:
-       - SSH:    ssh admin@fortigate "get system status" > saida.txt
-       - No CLI: get system status        (depois Ctrl+C / 'q' para sair do pager)
-       - Console: anote ou copie o texto exibido
-  4. O comando 'execute backup full-config' (secao FINAL) gera um arquivo
-     .conf completo no proprio FortiGate - baixe via GUI (System > Config >
-     Backup) ou SCP.
+  2. Copie os comandos de cada secao e cole um a um. Os comandos das secoes
+     1 a 14 sao somente-leitura ('get'/'show'/'diagnose' sem 'debug'/'test').
+  3. Para exportar a saida sem alterar nenhuma configuracao do FortiGate:
+       - Via SSH:    ssh usuario@fortigate "get system status" > saida.txt
+       - Via PuTTY/terminal: ative o logging de sessao no cliente antes de rodar.
+       - No pager (--More--): pressione ESPACO para avancar ou 'q' para sair.
+  4. NAO execute comandos 'config', 'set', 'delete' ou 'diagnose debug' com
+     permissao read-only (nem em firewall de producao).
 
 ================================================================================
  1. IDENTIDADE, VERSAO E STATUS
@@ -30,9 +29,9 @@ show full system ha
 get system interface
 show full system interface
 get system interface physical
-diagnose hardware deviceinfo nic <nome-da-interface>      # ex: diagnose hardware deviceinfo nic port1
+diagnose hardware deviceinfo nic <nome-da-interface>      # ex: port1
 diagnose netlink interface list
-get system interface <nome-da-interface>                  # ex: get system interface port1
+get system interface <nome-da-interface>                  # ex: port1
 get system interface <nome-da-interface> ip
 diagnose ip address list
 
@@ -40,7 +39,7 @@ diagnose ip address list
  3. ROTAS, BGP E PROTOCOLOS DE ROTEAMENTO
 ================================================================================
 get router info routing-table all
-get router info routing-table <vrf>                        # ex: get router info routing-table root
+get router info routing-table <vrf>                        # ex: root
 diagnose ip router info routing-table all
 diagnose ip router bgp all
 diagnose ip router bgp neighbors all
@@ -57,12 +56,10 @@ show full router bgp
 get system dns
 show full system dns
 get system dns database
-diagnose test application dns 8.8.8.8                    # teste de resolucao
 diagnose dns list
 get system ntp
 show full system ntp
 diagnose date info
-diagnose debug application ntpd -1
 get system dhcp server
 get firewall dhcp server
 get firewall dhcp relay
@@ -79,8 +76,7 @@ show full firewall addrgrp
 get firewall service custom
 get firewall service group
 show full firewall service custom
-get firewall service
-show full firewall service
+show full firewall service group
 get firewall vip
 get firewall ippool
 show full firewall ippool
@@ -123,7 +119,7 @@ get user ldap
 show full user local
 
 ================================================================================
- 9. ALARME, LOGS E MONITORAMENTO
+ 9. ALARMES, LOGS E MONITORAMENTO
 ================================================================================
 get log setting
 show full log setting
@@ -133,12 +129,11 @@ get system event system
 get system alert-email
 show full system alert-email
 get system performance status
-diagnose hardware sysinfo
 get system performance
 show system performance
 
 ================================================================================
-10. ALTA DISPONIBILIDADE E FABRIC
+ 10. ALTA DISPONIBILIDADE E FABRIC
 ================================================================================
 get system ha
 show full system ha
@@ -149,7 +144,7 @@ get system automation-stitch
 show full system central-management
 
 ================================================================================
-11. WIRELESS (se aplicavel)
+ 11. WIRELESS (se aplicavel)
 ================================================================================
 get wireless-controller setting
 get wireless-controller vap
@@ -160,7 +155,7 @@ get user-device
 get endpoint-control profile
 
 ================================================================================
-12. DNS FILTERING / WEB FILTER / APP CONTROL (se licenciado)
+ 12. DNS FILTERING / WEB FILTER / APP CONTROL (se licenciado)
 ================================================================================
 get dnsfilter profile
 get webfilter profile
@@ -172,7 +167,7 @@ get ips sensor entries
 show full ips sensor
 
 ================================================================================
-13. SSL INSPECTION / AV / WEB PROXY (se licenciado)
+ 13. SSL INSPECTION / AV / WEB PROXY (se licenciado)
 ================================================================================
 get ssl profile
 get antivirus profile
@@ -181,12 +176,11 @@ show full ssl profile
 show full antivirus profile
 
 ================================================================================
-14) DIAGNOSTICO GERAL (estado em tempo real)
+ 14. DIAGNOSTICO GERAL (estado em tempo real - leitura)
 ================================================================================
-diagnose hardware sysinfo
-diagnose sys top 10
-diagnose sys top 10 sort-by cpu
-diagnose sys top 10 sort-by mem
+diagnose sys top 2 10 1                                   # 1 iteracao (se suportado); senao use 'q' para sair
+diagnose sys top 10 sort-by cpu                           # interativo: pressione 'q' para sair
+diagnose sys top 10 sort-by mem                           # interativo: pressione 'q' para sair
 diagnose hardware deviceinfo nic all
 diagnose netlink arp list
 diagnose netlink neighbor list
@@ -194,23 +188,19 @@ diagnose ip rtcache list
 diagnose ip frags
 
 ================================================================================
- FINAL - BACKUP COMPLETO DE CONFIGURACAO (opcional, mas recomendado)
+ OPCIONAL - BACKUP COMPLETO DE CONFIGURACAO (NAO E READ-ONLY BASICO)
 ================================================================================
-execute backup full-config to FTP/SFTP/SCPI do seu servidor:
-  execute backup config <servidor-ftp> <usuario> <senha> <arquivo>.conf
-Ou via GUI:  System > Config > Backup
-Depois envie o .conf junto com os .txt dos switches.
+ Requer permissao de backup/admin. Com usuario read-only, PULE esta secao.
+ Se tiver autorizacao, prefira baixar via GUI (System > Config > Backup)
+ em vez de informar senha FTP/SFTP/SCP em linha de comando.
 
 ================================================================================
- DICAS PARA EXPORTAR NO SSH
+ DICAS PARA EXPORTAR NO SSH (SEM ALTERAR CONFIGURACAO)
 ================================================================================
-- Desative o pager para nao precisar ficar apertando espaco:
-    config system console
-      set output standard
-    end
-- Ou use:  set output standard   (nao salva)
-- Para salvar a sessao inteira de uma vez, dentro do CLI use 'script' se o
-  FortiOS suportar (algumas versoes):  execute script ?
-- Alternativa robusta: conecte via SSH externo e redirecione:
-    ssh -t admin@IP_FORTIGATE "get system status" > fortigate_status.txt
+ - NAO use 'config system console / set output standard / end' - isso ALTERA
+   a configuracao do FortiGate e e bloqueado em perfil read-only.
+ - Alternativa segura (sem tocar na config):
+     ssh usuario@IP_FORTIGATE "get system status" > fortigate_status.txt
+ - Ou ative "Session logging" no seu cliente SSH (PuTTY / Windows Terminal)
+   e execute os comandos acima normalmente.
 ================================================================================

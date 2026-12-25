@@ -34,12 +34,12 @@ Requisitos levantados ao longo do projeto — **todos obrigatorios**:
 | 1 | Login nos switches Cisco e por **usuario + senha** | Senha pedida 1x via `Read-Host -AsSecureString`, nunca salva em arquivo |
 | 2 | **Nao pode instalar nada** no Windows Server (jump host) | Nenhum modulo/programa instalado; usa so binarios nativos do Windows |
 | 3 | **Nao pode usar DLL/binario de terceiros** (risco com Defender) | SSH.NET/Posh-SSH removidos; usa apenas `ssh.exe` e `csc.exe` Microsoft |
-| 4 | Tudo precisa ser **read-only**, inclusive no Windows | Apenas comandos `show`/`display` nos switches; nada e gravado fora da pasta do projeto |
+| 4 | Tudo precisa ser **read-only**, inclusive no Windows | Allowlist estrita (`exit` / `show ...`) no codigo; `known_hosts` local na pasta do projeto/filial (nao toca em `~/.ssh`); `PubkeyAuthentication=no`; nao altera env vars globais |
 | 5 | Coleta precisa ser **paralela** (4 switches por vez) | Runspace pool com 4 workers simultaneos |
-| 6 | Scripts copiados **1x** para o computador, **1 pasta por filial** | `filiais\<NOME>\config.ps1` por planta; saidas dentro de cada pasta |
+| 6 | Scripts copiados **1x** para o computador, **1 pasta por filial** | `filiais\<NOME>\config.ps1` por planta; saidas e `known_hosts` dentro de cada pasta |
 | 7 | Um unico `.bat` que pede usuario/senha e faz tudo | `Rodar-Coleta.bat` → `Coletar-Rede.ps1` |
 | 8 | Customizavel para qualquer rede | Bloco `CONFIGURACAO` / `config.ps1` por filial |
-| 9 | Usuario pre-definido, so digitar senha | `$SshUser` na config; senha pedida interativamente |
+| 9 | Usuario pre-definido, so digitar senha | `$SshUserPadrao` opcional no topo de `Coletar-Rede.ps1` (ou `$SshUser` nos scripts individuais); senha sempre pedida interativamente |
 
 ---
 
@@ -78,14 +78,15 @@ util para testar uma filial isolada.
 | Arquivo | Papel |
 |---|---|
 | `Rodar-Coleta.bat` | Atalho de duplo-clique que chama o orquestrador |
-| `Coletar-Rede.ps1` | Orquestrador: loop de filiais, login unico, paralelismo 4, timeouts |
-| `SshHelper.ps1` | `Get-SshExePath`, `Initialize-AskPass` (compila c/ csc.exe), `Invoke-SshCommand` (Process + askpass + timeout) |
-| `AskPass.cs` | Fonte do helper de senha — unica funcao: imprimir `SN_SSH_PASS` |
-| `AskPass.exe` | **Gerado** na 1a execucao (gitignored); compilado pelo csc.exe nativo |
+| `Coletar-Rede.ps1` | Orquestrador: loop de filiais, login unico (limpo em `finally`), paralelismo 4, trava de 1024 IPs, timeouts, gera HTML in-process |
+| `SshHelper.ps1` | Verificacao de assinatura Microsoft (`ssh.exe`/`csc.exe`), validacao IPv4/usuario/porta, allowlist read-only, `ConvertFrom-IpRange`, `Initialize-AskPass` (com confirmacao), `Invoke-SshCommand` com `known_hosts` local e `PubkeyAuthentication=no` |
+| `AskPass.cs` | Fonte do helper de senha (18 linhas) — unica funcao: imprimir `SN_SSH_PASS` |
+| `AskPass.exe` | **Gerado** mediante confirmacao (gitignored); executavel local NAO assinado, compilado pelo `csc.exe` Microsoft |
 | `Scan-Switches.ps1` | Etapa 1 individual: ping + handshake SSH por IP → CSV |
-| `Collect-SwitchInfo.ps1` | Etapa 2 individual: coleta sequencial → TXT + HTML |
-| `Gerar-MapaHtml.ps1` | Parseia o TXT e gera o HTML 2D (cards, VLANs, alertas, SVG) |
-| `FortiGate-CLI-Comandos.txt` | ~90 comandos CLI do FortiGate para coleta **manual** |
+| `Collect-SwitchInfo.ps1` | Etapa 2 individual: coleta sequencial (allowlist read-only) → TXT + HTML in-process |
+| `Gerar-MapaHtml.ps1` | Parseia o TXT e gera o HTML 2D na pasta da filial (`-OutputDir`), com `HtmlEncode` completo e CSP restritiva |
+| `FortiGate-CLI-Comandos.txt` | Comandos CLI somente-leitura do FortiGate para coleta **manual** (sem `config`/`debug`) |
+| `known_hosts` | **Gerado** localmente em cada pasta de filial (gitignored); evita alterar `%USERPROFILE%\.ssh\known_hosts` |
 | `filiais\<NOME>\config.ps1` | Config por filial: `$Planta`, `$IpInicio`, `$IpFim`, `$SshPort`, opcionais `$IpsColetar`/`$Comandos` |
 | `README.md` | Documentacao resumida (quickstart) |
 | `README-DETALHADO.md` | Este documento |
@@ -124,9 +125,9 @@ OpenSSH suporta o mecanismo `SSH_ASKPASS`: quando a senha e necessaria, o
    - `SSH_ASKPASS_REQUIRE` = `force` (forca askpass mesmo com TTY)
    - `DISPLAY` = `localhost:0` (dummy, exigido pelo OpenSSH)
    - `SN_SSH_PASS` = a senha
-4. Flags usadas: `StrictHostKeyChecking=accept-new` (aceita a chave do host
-   automaticamente), `NumberOfPasswordPrompts=1` (nao fica em loop pedindo
-   senha), `ConnectTimeout`, `LogLevel=ERROR`.
+4. Flags usadas: `-T`, `StrictHostKeyChecking=accept-new`, `UserKnownHostsFile=<pasta_da_filial>\known_hosts`, `GlobalKnownHostsFile=NUL`, `PubkeyAuthentication=no`, `NumberOfPasswordPrompts=1`, `ConnectTimeout=10`, `ServerAliveInterval=15`, `ServerAliveCountMax=2`, `LogLevel=ERROR`, e `--` antes de `user@ip`.
+5. **Validacoes antes de executar:** `Test-MicrosoftSigned` em `ssh.exe` e `csc.exe`; `Test-ValidIpv4` no IP; `Test-ValidSshUser` no usuario (bloqueia injecao de flags); porta em `1..65535`; `Test-ReadOnlyCommand` no comando (somente `exit` ou `show ...` sem metacaracteres).
+6. **Confirmacao antes de compilar:** se `AskPass.exe` nao existir, o script pede confirmacao explicita (`S/N`) antes de rodar `csc.exe` e exibe o SHA-256 apos a compilacao (ou ao reutilizar um `AskPass.exe` existente).
 
 **Resultado:** autenticacao usuario/senha 100% automatizada, sem digitacao,
 sem instalar nada, sem DLL de terceiros. O `AskPass.exe` e auditavel — o
@@ -165,13 +166,13 @@ das opcoes:
 
 ## 7. Comandos coletados (somente leitura)
 
-~45 comandos `show` por switch, agrupados:
+47 comandos `show` por switch, agrupados:
 
 - **Versao/identidade:** `show version`, `show inventory`, `show boot`,
   `show license all`, `show redundancy`
 - **VLANs/IPs:** `show vlan brief`, `show vlan`, `show interfaces status`,
   `show ip interface brief`, `show ip route`, `show ip arp`,
-  `show spanning-tree vlan`
+  `show spanning-tree root`
 - **Portas/trunks/EtherChannel:** `show interfaces description`,
   `show interfaces trunk`, `show interfaces switchport`,
   `show etherchannel summary`, `show lacp neighbor`,
@@ -210,9 +211,9 @@ FortiGate (SSH ou console) e exporta as saidas manualmente. O arquivo cobre:
 - VPN IPsec/SSL
 - Usuarios/admins, autenticacao
 - Logs, alarmes, SNMP
-- Diagnostico geral
+- `diagnose` somente-leitura (sem `diagnose debug` nem `diagnose test`)
 - Wireless, DNS/web filter, AV, SSL inspection (se licenciado)
-- `execute backup full-config` para backup completo `.conf`
+- Secao opcional de backup (nao read-only basico): recomenda GUI em vez de senha em CLI
 
 ---
 
@@ -221,29 +222,34 @@ FortiGate (SSH ou console) e exporta as saidas manualmente. O arquivo cobre:
 **O que este projeto NAO faz:**
 
 - Nao instala nada no Windows nem nos switches
-- Nao usa DLL/exe de terceiros (apenas Microsoft-signed + AskPass.cs aberto)
-- Nao executa nenhum comando de configuracao — apenas `show`/`display`/`get`
-- Nao salva senha em arquivo, variavel global ou log
+- Nao usa DLL/exe de terceiros (apenas binarios Microsoft com assinatura validada + `AskPass.cs` aberto)
+- Nao executa nenhum comando de configuracao — allowlist estrita bloqueia tudo que nao for `exit` ou `show ...` sem metacaracteres
+- Nao altera `%USERPROFILE%\.ssh\known_hosts` (usa `known_hosts` local na pasta da filial) e nao le chaves privadas (`PubkeyAuthentication=no`)
+- Nao altera variaveis de ambiente globais/usuario/maquina no Windows
+- Nao salva senha em arquivo ou log; limpa a senha da memoria em bloco `finally`
+- O HTML gerado inclui Content-Security-Policy restritiva (`default-src 'none'`) e `HtmlEncode` em todos os campos (sem JS, sem recursos externos)
 - Nao se esconde: nao ha ofuscacao, packing, ou tecnicas de evasao
 
 **O que este projeto FAZ (e e visivel):**
 
 - Abre sessoes SSH nos switches — aparecem em `show ip ssh`, `show logging`,
   e em sistemas AAA/RADIUS do ambiente
-- Faz ping em ranges de IP — visivel em NetFlow/IDS se houver
-- Grava arquivos `.txt`/`.csv`/`.html` dentro das pastas de filial
-- Compila `AskPass.exe` na primeira execucao (csc.exe → exe na pasta do projeto)
+- Faz ping em ranges de IP (com trava padrao de 1024 IPs) — visivel em NetFlow/IDS se houver
+- Grava arquivos `.txt`/`.csv`/`.html`/`known_hosts` dentro das pastas de filial
+- Se `AskPass.exe` ainda nao existir (e voce confirmar `S`), chama `csc.exe` para compilar um executavel local **nao assinado** (`AskPass.exe`) na pasta do projeto
+- `Rodar-Coleta.bat` usa `powershell -ExecutionPolicy Bypass` apenas no processo atual
 
 **Implicacao pratica:** se houver monitoramento (SIEM, EDR, NetFlow), a
 atividade **sera registrada**. Para trabalho autorizado, o correto e alinhar
 com o time de seguranca/SOC — nao ha como (nem deve haver) invisibilidade.
 
-**Sobre o Windows Defender:** o codigo usa apenas binarios Microsoft
-assinados (`ssh.exe`, `csc.exe`, `powershell.exe`) e scripts PowerShell
-legiveis sem ofuscacao. O risco de falso positivo e baixo, mas **nao ha
-garantia** — EDRs corporativos podem sinalizar comportamentos como
-"varredura de IPs + autenticacao SSH" independentemente da implementacao.
-Recomenda-se teste em range pequeno primeiro.
+**Sobre antivirus/EDR (Windows Defender e corporativos):** **nenhum script
+pode garantir 0 alertas** em todo ambiente EDR. Em particular, chamar `csc.exe`
+via PowerShell para gerar um `.exe` nao assinado (mesmo a partir de 18 linhas
+auditaveis) e uma heuristica classica de EDR (MITRE T1027.004), assim como
+varredura de IPs seguida de autenticacao SSH. Por isso o projeto exige
+confirmacao antes de compilar, exibe o SHA-256 do `AskPass.exe` (para
+auditoria/allowlist junto ao SOC) e recomenda testar primeiro em um range pequeno.
 
 ---
 
@@ -330,9 +336,10 @@ saidas do FortiGate → pedir diagrama 3D refinado com IPs/VLANs/topologia.
 4. **Range apenas IP-inicial/IP-final** — sem notacao CIDR.
 5. **FortiGate manual** — sem automacao (decisao do usuario).
 6. **HTML 2D e semi-pronto** — o refinamento para 3D e feito no Copilot.
-7. **AskPass.exe e compilado localmente** — depende de `csc.exe` do .NET
-   Framework (presente em todo Windows com .NET 4.x, ou seja, todo Server
-   2025). Se ausente, o script falha com mensagem clara.
+7. **`AskPass.exe` nao e assinado digitalmente** — depende de `csc.exe` do .NET
+   Framework na primeira compilacao (mediante confirmacao do usuario). Por ser
+   um `.exe` nao assinado, pode exigir excecao/aprovacao do time de seguranca
+   em ambientes com AppLocker, WDAC ou EDR restritivo.
 
 ---
 
