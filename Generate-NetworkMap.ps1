@@ -218,7 +218,7 @@ foreach ($b in $blocos) {
     if (-not $verTxt) { $verTxt = $bloco }
 
     $hostname = ""
-    if ($bloco -match "(?im)^hostname\s+([A-Za-z0-9._\-]+)") { $hostname = $Matches[1] }
+    if ($bloco -match "(?im)^hostname:?\s+([A-Za-z0-9._\-]+)") { $hostname = $Matches[1] }
     if (-not $hostname -and $verTxt -match "(?m)^([A-Za-z0-9._\-]+)\s+uptime is\b") { $hostname = $Matches[1] }
     if (-not $hostname -and $bloco -match "(?m)^([A-Za-z0-9._\-]+)\s*#") { $hostname = $Matches[1] }
     $hostname = ($hostname -replace '\..*$', '')
@@ -228,7 +228,7 @@ foreach ($b in $blocos) {
     if ($verTxt -match "(?i)(Cisco IOS[^\r\n]*)") { $versao = $Matches[1].Trim() }
     elseif ($verTxt -match "(?i)(Cisco Nexus[^\r\n]*)") { $versao = $Matches[1].Trim() }
     elseif ($verTxt -match '(?i)System image file is "([^"]+)"') { $versao = $Matches[1].Trim() }
-    elseif ($verTxt -match '(?im)^.*(FortiGate|FortiOS)[^\r\n]*$') { $versao = $Matches[0].Trim() }
+    elseif ($verTxt -match '(?im)^[^\r\n]*(FortiGate|FortiOS)[^\r\n]*') { $versao = $Matches[0].Trim() }
     elseif ($verTxt -match '(?im)^Version\s*:\s*([0-9][^\r\n]*)') { $versao = "FortiOS Version " + $Matches[1].Trim() }
 
     $modelo = ""
@@ -238,6 +238,7 @@ foreach ($b in $blocos) {
 
     $serial = ""
     if ($verTxt -match "(?im)^System serial number\s*:\s*([^\r\n]+)") { $serial = $Matches[1].Trim() }
+    elseif ($verTxt -match "(?im)^Serial[\s\-][Nn]umber\s*:\s*([^\r\n]+)") { $serial = $Matches[1].Trim() }
     elseif ($verTxt -match "(?im)^Processor board ID\s+([^\r\n]+)") { $serial = $Matches[1].Trim() }
 
     $uptime = ""
@@ -810,6 +811,11 @@ $nodesMap     = [ordered]@{}
 foreach ($d in $dispositivos) {
     $knownByUpper[$d.Hostname.ToUpperInvariant()] = $d.Hostname
     if ($d.Ip -and $d.Ip -ne "?") { $knownByIp[$d.Ip] = $d.Hostname }
+    $isFwD = ($d.Hostname -match '(?i)^(FGT|FW|FORTIGATE|FIREWALL|PFSENSE|PA\-|SONICWALL|checkpoint)') -or ($d.Modelo -match '(?i)(FortiGate|Firewall|Palo Alto|Check Point|ASA|Firepower)') -or ($d.Versao -match '(?i)FortiGate|FortiOS')
+    $isRtrD = (-not $isFwD) -and ($d.Hostname -match '(?i)^(RTR|ROUTER|ISR|ASR|GW)')
+    $isApD = (-not $isFwD) -and (-not $isRtrD) -and (($d.Hostname -match '(?i)^(AP[\-_]|WIFI[\-_]|WLC[\-_])') -or ($d.Modelo -match '(?i)(Aironet|Catalyst 91|Access Point|Meraki MR|Aruba AP)'))
+    $initRole = if ($isFwD) { "FIREWALL" } elseif ($isRtrD) { "ROUTER" } elseif ($isApD) { "AP" } else { "SWITCH" }
+    $initZone = if ($isFwD -or $isRtrD) { "CORE" } elseif ($isApD) { "EXT" } else { $d.Zone }
     $nodesMap[$d.Hostname] = @{
         id       = $d.Hostname
         label    = $d.Hostname
@@ -820,8 +826,8 @@ foreach ($d in $dispositivos) {
         uptime   = $d.Uptime
         cpu      = $d.Cpu
         mem      = $d.Memoria
-        role     = "SWITCH"
-        zone     = $d.Zone
+        role     = $initRole
+        zone     = $initZone
         external = $false
         portsUp  = $d.PortasUp
         portsTot = $d.PortasTotal
@@ -1051,6 +1057,7 @@ while ($queue.Count -gt 0) {
 
 foreach ($nd in $nodesMap.Values) {
     if ($nd.tier -ge 0) { continue }
+    if ($nd.role -eq "AP") { $nd.tier = 4; continue }
     if ($nd.external) {
         if ($nd.role -eq "AP") { $nd.tier = 4 }
         elseif ($adjMap[$nd.id].Count -gt 1) { $nd.tier = 2 }
@@ -1205,32 +1212,101 @@ for ($i = 0; $i -lt $tier5Nodes.Count; $i++) {
     $tier5Nodes[$i]["y"] = $yTier5 + ($row * ($STEP_Y - 20))
 }
 
+# ------------------------- Analise de vulnerabilidades (CVEs) -----------------
+$allVulns = New-Object System.Collections.Generic.List[object]
+$vulnDbOk = $false
+$vulnStats = @{ Devices = 0; DevicesWithCves = 0; Cves = 0; Crit = 0; High = 0; Kev = 0 }
+$vulnByDev = @{}
+if ($cveDb -and $cveDb.Available) {
+    $vulnDbOk = $true
+    if (Get-Command Find-AllDeviceVulnerabilities -ErrorAction SilentlyContinue) {
+        foreach ($v in @(Find-AllDeviceVulnerabilities -Devices $dispositivos -Db $cveDb)) {
+            $allVulns.Add($v)
+        }
+    } else {
+        foreach ($d in $dispositivos) {
+            foreach ($v in @(Find-DeviceVulnerabilities -Device $d -Db $cveDb)) {
+                $allVulns.Add($v)
+            }
+        }
+    }
+    $vulnStats.Devices = $dispositivos.Count
+    $vulnStats.Cves = $allVulns.Count
+    $vulnStats.Crit = @($allVulns | Where-Object { $_.Cvss -ge 9.0 }).Count
+    $vulnStats.High = @($allVulns | Where-Object { $_.Cvss -ge 7.0 -and $_.Cvss -lt 9.0 }).Count
+    $vulnStats.Kev  = @($allVulns | Where-Object { $_.Kev -eq $true }).Count
+}
+
+foreach ($d in $dispositivos) {
+    $vulnByDev[$d.Hostname] = @{
+        Count = 0; Crit = 0; High = 0; Med = 0; Low = 0; Kev = 0
+        MaxCvss = 0.0; MaxEpss = 0.0; TopCve = ""; TopRisk = -1.0; OsFw = ""
+    }
+    if ($cveDb -and $cveDb.Available -and (Get-Command Get-DeviceOsInfo -ErrorAction SilentlyContinue)) {
+        $osi = Get-DeviceOsInfo $d.Versao $d.Modelo
+        if ($osi.Family -or $osi.Firmware) {
+            $vulnByDev[$d.Hostname].OsFw = ("$($osi.Family) $($osi.Firmware)").Trim()
+        }
+    }
+}
+foreach ($vv in $allVulns) {
+    if (-not $vulnByDev.ContainsKey($vv.Device)) {
+        $vulnByDev[$vv.Device] = @{
+            Count = 0; Crit = 0; High = 0; Med = 0; Low = 0; Kev = 0
+            MaxCvss = 0.0; MaxEpss = 0.0; TopCve = ""; TopRisk = -1.0; OsFw = ""
+        }
+    }
+    $vb = $vulnByDev[$vv.Device]
+    $vb.Count++
+    $cv = if ($null -ne $vv.Cvss) { [double]$vv.Cvss } else { 0.0 }
+    $ep = if ($null -ne $vv.Epss) { [double]$vv.Epss } else { 0.0 }
+    if ($cv -ge 9.0) { $vb.Crit++ }
+    elseif ($cv -ge 7.0) { $vb.High++ }
+    elseif ($cv -ge 4.0) { $vb.Med++ }
+    elseif ($cv -gt 0.0) { $vb.Low++ }
+    if ($vv.Kev -eq $true) { $vb.Kev++ }
+    if ($cv -gt $vb.MaxCvss) { $vb.MaxCvss = $cv }
+    if ($ep -gt $vb.MaxEpss) { $vb.MaxEpss = $ep }
+    if (-not $vb.OsFw) { $vb.OsFw = ("$($vv.OsFamily) $($vv.Firmware)").Trim() }
+    $riskScore = $(if ($vv.Kev) { 1000.0 } else { 0.0 }) + ($cv * 10.0) + $ep
+    if ($riskScore -gt $vb.TopRisk) { $vb.TopRisk = $riskScore; $vb.TopCve = [string]$vv.CveId }
+}
+$vulnStats.DevicesWithCves = @($vulnByDev.Values | Where-Object { $_.Count -gt 0 }).Count
+
 # Monta objetos JSON para o canvas 2D e para o Copilot
 $jsonNodes = foreach ($nd in $nodesMap.Values) {
+    $vs = if ($vulnByDev.ContainsKey($nd.id)) { $vulnByDev[$nd.id] } else { $null }
     $nObj = [ordered]@{}
-    $nObj['id']        = $nd.id
-    $nObj['label']     = $nd.label
-    $nObj['ip']        = $nd.ip
-    $nObj['model']     = $nd.model
-    $nObj['serial']    = $nd.serial
-    $nObj['version']   = $nd.version
-    $nObj['uptime']    = $nd.uptime
-    $nObj['cpu']       = $nd.cpu
-    $nObj['mem']       = $nd.mem
-    $nObj['role']      = $nd.role
-    $nObj['zone']      = $nd.zone
-    $nObj['external']  = $nd.external
-    $nObj['tier']      = $nd.tier
-    $nObj['x']         = if ($nd.ContainsKey("x")) { $nd.x } else { 160 }
-    $nObj['y']         = if ($nd.ContainsKey("y")) { $nd.y } else { 160 }
-    $nObj['portsUp']   = $nd.portsUp
-    $nObj['portsTot']  = $nd.portsTot
-    $nObj['errDis']    = $nd.errDis
-    $nObj['alerts']    = $nd.alerts
-    $nObj['vlansCnt']  = $nd.vlansCnt
-    $nObj['trunksCnt'] = $nd.trunksCnt
-    $nObj['vlanIds']   = @($nd.vlanIds)
-    $nObj['ports']     = @($nd.ports)
+    $nObj['id']          = $nd.id
+    $nObj['label']       = $nd.label
+    $nObj['ip']          = $nd.ip
+    $nObj['model']       = $nd.model
+    $nObj['serial']      = $nd.serial
+    $nObj['version']     = $nd.version
+    $nObj['uptime']      = $nd.uptime
+    $nObj['cpu']         = $nd.cpu
+    $nObj['mem']         = $nd.mem
+    $nObj['role']        = $nd.role
+    $nObj['zone']        = $nd.zone
+    $nObj['external']    = $nd.external
+    $nObj['tier']        = $nd.tier
+    $nObj['x']           = if ($nd.ContainsKey("x")) { $nd.x } else { 160 }
+    $nObj['y']           = if ($nd.ContainsKey("y")) { $nd.y } else { 160 }
+    $nObj['portsUp']     = $nd.portsUp
+    $nObj['portsTot']    = $nd.portsTot
+    $nObj['errDis']      = $nd.errDis
+    $nObj['alerts']      = $nd.alerts
+    $nObj['vlansCnt']    = $nd.vlansCnt
+    $nObj['trunksCnt']   = $nd.trunksCnt
+    $nObj['vlanIds']     = @($nd.vlanIds)
+    $nObj['ports']       = @($nd.ports)
+    $nObj['vulnCount']   = if ($vs) { $vs.Count } else { 0 }
+    $nObj['vulnCrit']    = if ($vs) { $vs.Crit } else { 0 }
+    $nObj['vulnHigh']    = if ($vs) { $vs.High } else { 0 }
+    $nObj['vulnKev']     = if ($vs) { $vs.Kev } else { 0 }
+    $nObj['vulnMaxCvss'] = if ($vs) { [Math]::Round($vs.MaxCvss, 1) } else { 0.0 }
+    $nObj['vulnTopCve']  = if ($vs) { $vs.TopCve } else { "" }
+    $nObj['vulnOsFw']    = if ($vs) { $vs.OsFw } else { "" }
     [pscustomobject]$nObj
 }
 
@@ -1515,34 +1591,102 @@ foreach ($iv in $allInventory) {
     [void]$invSb.Append("<td><code>$(Html-Encode $iv.Pid)</code></td><td>$(Html-Encode $iv.Vid)</td><td><code>$(Html-Encode $iv.Serial)</code></td></tr>`n")
 }
 
-# ------------------------- Analise de vulnerabilidades (CVEs) -----------------
-$allVulns = New-Object System.Collections.Generic.List[object]
-$vulnDbOk = $false
-$vulnStats = @{ Devices = 0; Cves = 0; Crit = 0; High = 0; Kev = 0 }
-if ($cveDb -and $cveDb.Available) {
-    $vulnDbOk = $true
-    if (Get-Command Find-AllDeviceVulnerabilities -ErrorAction SilentlyContinue) {
-        foreach ($v in @(Find-AllDeviceVulnerabilities -Devices $dispositivos -Db $cveDb)) {
-            $allVulns.Add($v)
-        }
-    } else {
-        foreach ($d in $dispositivos) {
-            $vulnStats.Devices++
-            foreach ($v in @(Find-DeviceVulnerabilities -Device $d -Db $cveDb)) {
-                $allVulns.Add($v)
-            }
-        }
+# ------------------------- Aba 11: Vulnerabilidades (CVEs) --------------------
+function Get-IpSortNum([string]$IpStr) {
+    if ($IpStr -match '^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$') {
+        return ([int64]$Matches[1] * 16777216) + ([int64]$Matches[2] * 65536) + ([int64]$Matches[3] * 256) + [int64]$Matches[4]
     }
-    if ($vulnStats.Devices -eq 0) { $vulnStats.Devices = $dispositivos.Count }
-    $vulnStats.Cves = $allVulns.Count
-    $vulnStats.Crit = @($allVulns | Where-Object { $_.Cvss -ge 9.0 }).Count
-    $vulnStats.High = @($allVulns | Where-Object { $_.Cvss -ge 7.0 -and $_.Cvss -lt 9.0 }).Count
-    $vulnStats.Kev  = @($allVulns | Where-Object { $_.Kev -eq $true }).Count
+    return [int64]4294967295
 }
 
-# Aba 11: Vulnerabilidades (CVEs)
+function Get-ZoneOrder([string]$Role, [string]$Zone, [bool]$IsAp) {
+    if ($Role -eq "FIREWALL") { return 0 }
+    if ($Role -eq "ROUTER")   { return 1 }
+    if ($Role -eq "CORE")     { return 2 }
+    if ($Role -eq "DIST_IT")  { return 3 }
+    if ($Role -eq "ACC_IT")   { return 4 }
+    if ($Role -eq "DIST_OT")  { return 5 }
+    if ($Role -eq "ACC_OT")   { return 6 }
+    if ($IsAp -or $Role -eq "AP") { return 7 }
+    if ($Zone -eq "IT")       { return 4 }
+    if ($Zone -eq "OT")       { return 6 }
+    return 8
+}
+
+function Get-ZoneBadgeHtml([string]$Role, [string]$Zone, [bool]$IsAp) {
+    $lbl = if ($Role -eq "FIREWALL") { "FIREWALL" }
+           elseif ($Role -eq "ROUTER") { "ROUTER" }
+           elseif ($IsAp -or $Role -eq "AP") { "AP / WIFI" }
+           elseif ($Role -eq "CORE") { "CORE" }
+           elseif ($Role -eq "DIST_IT") { "DIST IT" }
+           elseif ($Role -eq "DIST_OT") { "DIST OT" }
+           elseif ($Role -eq "ACC_IT") { "ACC IT" }
+           elseif ($Role -eq "ACC_OT") { "ACC OT" }
+           elseif ($Zone) { $Zone }
+           else { "-" }
+    $cls = if ($Role -eq "FIREWALL" -or $Role -eq "ROUTER") { "badge-warn" }
+           elseif ($IsAp -or $Role -eq "AP") { "badge-ap" }
+           elseif ($Role -eq "CORE") { "badge-info" }
+           elseif ($Zone -eq "OT" -or $Role -match '_OT$') { "badge-ot" }
+           else { "badge-muted" }
+    return "<span class='badge $cls'>$(Html-Encode $lbl)</span>"
+}
+
+$vulnDevSb = New-Object System.Text.StringBuilder
+foreach ($d in ($dispositivos | Sort-Object @{ Expression = { $vs = $vulnByDev[$_.Hostname]; if ($vs) { ($vs.Kev * 1000.0) + ($vs.MaxCvss * 10.0) + $vs.MaxEpss } else { 0.0 } }; Descending = $true }, @{ Expression = { $vs = $vulnByDev[$_.Hostname]; if ($vs) { $vs.Count } else { 0 } }; Descending = $true }, Hostname)) {
+    $nd = if ($nodesMap.Contains($d.Hostname)) { $nodesMap[$d.Hostname] } else { $null }
+    $roleStr = if ($nd -and $nd.role) { [string]$nd.role } else { [string]$d.Role }
+    $zoneStr = if ($nd -and $nd.zone) { [string]$nd.zone } else { [string]$d.Zone }
+    $isAp = ($roleStr -eq "AP" -or $zoneStr -eq "AP" -or "$($d.Hostname) $($d.Modelo)" -match '(?i)\b(ap|wifi|wlan|aironet|cap\d+|wlc)\b')
+    $zoneOrd = Get-ZoneOrder $roleStr $zoneStr $isAp
+    $ipNum = Get-IpSortNum $d.Ip
+    $vs = if ($vulnByDev.ContainsKey($d.Hostname)) { $vulnByDev[$d.Hostname] } else { @{ Count=0; Crit=0; High=0; Kev=0; MaxCvss=0.0; MaxEpss=0.0; TopCve=""; OsFw="" } }
+    $riskVal = if ($vs.Count -gt 0) { ($vs.Kev * 1000.0) + ($vs.MaxCvss * 10.0) + $vs.MaxEpss } else { -1.0 }
+    $maxCvssStr = if ($vs.Count -gt 0 -and $vs.MaxCvss -gt 0) { "{0:N1}" -f $vs.MaxCvss } else { "-" }
+    $devRiskLbl = if ($vs.Crit -gt 0 -or $vs.Kev -gt 0) { "CRITICAL" }
+                  elseif ($vs.High -gt 0) { "HIGH" }
+                  elseif ($vs.Med -gt 0) { "MEDIUM" }
+                  elseif ($vs.Count -gt 0) { "LOW" }
+                  else { "OK" }
+    $devRiskCss = switch ($devRiskLbl) {
+        "CRITICAL" { "badge-crit" } "HIGH" { "badge-err" }
+        "MEDIUM"   { "badge-warn" } "LOW"  { "badge-info" }
+        default    { "badge-ok" }
+    }
+    $devCvssCss = if ($vs.MaxCvss -ge 9.0) { "badge-crit" } elseif ($vs.MaxCvss -ge 7.0) { "badge-err" } elseif ($vs.MaxCvss -ge 4.0) { "badge-warn" } else { "badge-muted" }
+    $kevAttrDev = if ($vs.Kev -gt 0) { "1" } else { "0" }
+    $apAttr = if ($isAp) { "1" } else { "0" }
+    $zBadge = Get-ZoneBadgeHtml $roleStr $zoneStr $isAp
+    $fwText = if ($vs.OsFw) { $vs.OsFw } else { "-" }
+    $kevCell = if ($vs.Kev -gt 0) { "<span class='badge badge-crit'>$($vs.Kev)</span>" } else { "0" }
+    [void]$vulnDevSb.Append("<tr class='vuln-dev-row' data-switch=`"$(Html-Encode $d.Hostname)`" data-zone=`"$(Html-Encode $zoneStr)`" data-role=`"$(Html-Encode $roleStr)`" data-ap=`"$apAttr`" data-sev=`"$devRiskLbl`" data-kev=`"$kevAttrDev`" data-devcves=`"$($vs.Count)`" data-crit=`"$($vs.Crit)`" data-high=`"$($vs.High)`" data-kevcount=`"$($vs.Kev)`" data-cvss=`"$($vs.MaxCvss.ToString('0.0', [System.Globalization.CultureInfo]::InvariantCulture))`" data-epss=`"$($vs.MaxEpss.ToString('0.0000', [System.Globalization.CultureInfo]::InvariantCulture))`" data-risk=`"$($riskVal.ToString('0.0000', [System.Globalization.CultureInfo]::InvariantCulture))`" data-ip=`"$(Html-Encode $d.Ip)`" data-ipnum=`"$ipNum`" data-zoneord=`"$zoneOrd`" data-fw=`"$(Html-Encode $fwText)`" data-cve=`"$(Html-Encode $vs.TopCve)`">")
+    [void]$vulnDevSb.Append("<td><strong>$(Html-Encode $d.Hostname)</strong></td>")
+    [void]$vulnDevSb.Append("<td>$zBadge</td>")
+    [void]$vulnDevSb.Append("<td><code>$(Html-Encode $d.Ip)</code></td>")
+    [void]$vulnDevSb.Append("<td><code>$(Html-Encode $fwText)</code></td>")
+    [void]$vulnDevSb.Append("<td><strong>$($vs.Count)</strong></td>")
+    [void]$vulnDevSb.Append("<td>$(if ($vs.Crit -gt 0) { "<span class='badge badge-crit'>$($vs.Crit)</span>" } else { "0" })</td>")
+    [void]$vulnDevSb.Append("<td>$(if ($vs.High -gt 0) { "<span class='badge badge-err'>$($vs.High)</span>" } else { "0" })</td>")
+    [void]$vulnDevSb.Append("<td>$kevCell</td>")
+    [void]$vulnDevSb.Append("<td><span class='badge $devCvssCss'>$maxCvssStr</span></td>")
+    [void]$vulnDevSb.Append("<td><span class='badge $devRiskCss'>$devRiskLbl</span></td></tr>`n")
+}
+
 $vulnSb = New-Object System.Text.StringBuilder
-foreach ($vv in ($allVulns | Sort-Object @{ Expression = { if ($null -ne $_.Cvss) { [double]$_.Cvss } else { 0.0 } }; Descending = $true }, Device, CveId)) {
+foreach ($vv in ($allVulns | Sort-Object @{ Expression = { ( $(if ($_.Kev) { 1000.0 } else { 0.0 }) + $(if ($null -ne $_.Cvss) { [double]$_.Cvss * 10.0 } else { 0.0 }) + $(if ($null -ne $_.Epss) { [double]$_.Epss } else { 0.0 }) ) }; Descending = $true }, Device, CveId)) {
+    $nd = if ($nodesMap.Contains($vv.Device)) { $nodesMap[$vv.Device] } else { $null }
+    $roleStr = if ($nd -and $nd.role) { [string]$nd.role } else { "" }
+    $zoneStr = if ($nd -and $nd.zone) { [string]$nd.zone } else { "" }
+    $ipStr   = if ($nd -and $nd.ip)   { [string]$nd.ip }   else { "" }
+    $modelStr = if ($nd -and $nd.model) { [string]$nd.model } else { "" }
+    $isAp = ($roleStr -eq "AP" -or $zoneStr -eq "AP" -or "$($vv.Device) $modelStr" -match '(?i)\b(ap|wifi|wlan|aironet|cap\d+|wlc)\b')
+    $zoneOrd = Get-ZoneOrder $roleStr $zoneStr $isAp
+    $ipNum = Get-IpSortNum $ipStr
+    $devCveCnt = if ($vulnByDev.ContainsKey($vv.Device)) { $vulnByDev[$vv.Device].Count } else { 0 }
+
+    $cvssNum = if ($null -ne $vv.Cvss) { [double]$vv.Cvss } else { 0.0 }
+    $epssNum = if ($null -ne $vv.Epss) { [double]$vv.Epss } else { 0.0 }
+    $riskVal = $(if ($vv.Kev) { 1000.0 } else { 0.0 }) + ($cvssNum * 10.0) + $epssNum
     $cvssVal = if ($null -ne $vv.Cvss) { "{0:N1}" -f $vv.Cvss } else { "-" }
     $sevCss = switch ($vv.Severity) {
         "CRITICAL" { "badge-crit" } "HIGH" { "badge-err" }
@@ -1551,12 +1695,14 @@ foreach ($vv in ($allVulns | Sort-Object @{ Expression = { if ($null -ne $_.Cvss
     }
     $kevTag = if ($vv.Kev) { "<span class='badge badge-crit' data-i18n='vuln_kev_yes'>KEV</span>" } else { "<span class='badge badge-muted'>-</span>" }
     $epssPct = if ($vv.Epss -gt 0) { "{0:P1}" -f $vv.Epss } else { "-" }
-    $fwDisp  = "$($vv.OsFamily) $($vv.Firmware)"
+    $fwDisp  = ("$($vv.OsFamily) $($vv.Firmware)").Trim()
     $sumTxt  = [regex]::Replace([string]$vv.Summary, '\s+', ' ').Trim()
     if ($sumTxt.Length -gt 200) { $sumTxt = $sumTxt.Substring(0, 200).TrimEnd() + "..." }
     $kevAttr = if ($vv.Kev) { "1" } else { "0" }
-    [void]$vulnSb.Append("<tr data-switch=`"$(Html-Encode $vv.Device)`" data-sev=`"$(Html-Encode $vv.Severity)`" data-kev=`"$kevAttr`" data-cve=`"$(Html-Encode $vv.CveId)`">")
-    [void]$vulnSb.Append("<td>$(Html-Encode $vv.Device)</td><td><code>$(Html-Encode $fwDisp)</code></td>")
+    $apAttr  = if ($isAp) { "1" } else { "0" }
+    $zBadge  = Get-ZoneBadgeHtml $roleStr $zoneStr $isAp
+    [void]$vulnSb.Append("<tr data-switch=`"$(Html-Encode $vv.Device)`" data-zone=`"$(Html-Encode $zoneStr)`" data-role=`"$(Html-Encode $roleStr)`" data-ap=`"$apAttr`" data-sev=`"$(Html-Encode $vv.Severity)`" data-kev=`"$kevAttr`" data-kevcount=`"$kevAttr`" data-cve=`"$(Html-Encode $vv.CveId)`" data-cvss=`"$($cvssNum.ToString('0.0', [System.Globalization.CultureInfo]::InvariantCulture))`" data-epss=`"$($epssNum.ToString('0.0000', [System.Globalization.CultureInfo]::InvariantCulture))`" data-risk=`"$($riskVal.ToString('0.0000', [System.Globalization.CultureInfo]::InvariantCulture))`" data-devcves=`"$devCveCnt`" data-ip=`"$(Html-Encode $ipStr)`" data-ipnum=`"$ipNum`" data-zoneord=`"$zoneOrd`" data-fw=`"$(Html-Encode $fwDisp)`">")
+    [void]$vulnSb.Append("<td>$(Html-Encode $vv.Device)</td><td>$zBadge</td><td><code>$(Html-Encode $fwDisp)</code></td>")
     [void]$vulnSb.Append("<td><code>$(Html-Encode $vv.CveId)</code></td>")
     [void]$vulnSb.Append("<td><span class='badge $sevCss'>$(Html-Encode $cvssVal)</span></td>")
     [void]$vulnSb.Append("<td>$kevTag</td><td>$epssPct</td>")
@@ -1598,6 +1744,30 @@ if (-not $vulnDbOk) {
 } else {
     $vulnBodyHtml = @"
   <div class="filters" data-scope="tab-vulns">
+    <select id="sel-vuln-sort" aria-label="Sort">
+      <option value="risk" data-i18n="sort_risk">Ordenar: Risco (KEV / CVSS)</option>
+      <option value="cve_desc" data-i18n="sort_cve_desc">Ordenar: Mais CVEs</option>
+      <option value="cve_asc" data-i18n="sort_cve_asc">Ordenar: Menos CVEs</option>
+      <option value="cvss_desc" data-i18n="sort_cvss_desc">Ordenar: Maior CVSS</option>
+      <option value="epss_desc" data-i18n="sort_epss_desc">Ordenar: Maior EPSS</option>
+      <option value="zone_group" data-i18n="sort_zone_group">Ordenar: Tipo / Zona (FW/Core/IT/OT/AP)</option>
+      <option value="device_asc" data-i18n="sort_device_asc">Ordenar: Local / Equipamento (A-Z)</option>
+      <option value="ip_asc" data-i18n="sort_ip_asc">Ordenar: IP</option>
+      <option value="fw_asc" data-i18n="sort_fw_asc">Ordenar: SO / Firmware</option>
+      <option value="cve_id_desc" data-i18n="sort_cve_id_desc">Ordenar: CVE ID (mais recente)</option>
+    </select>
+    <select data-filter="zone">
+      <option value="" data-i18n="opt_vzone_all">Todas zonas / tipos</option>
+      <option value="IT" data-i18n="opt_vzone_it">IT (Rede Corporativa)</option>
+      <option value="OT" data-i18n="opt_vzone_ot">OT (Industrial)</option>
+      <option value="CORE" data-i18n="opt_vzone_core">Core</option>
+      <option value="FIREWALL" data-i18n="opt_vzone_fw">Firewall / Gateway</option>
+      <option value="AP" data-i18n="opt_vzone_ap">AP / Wireless / Externo</option>
+      <option value="DIST_IT" data-i18n="opt_vzone_dist_it">Distribuicao IT</option>
+      <option value="DIST_OT" data-i18n="opt_vzone_dist_ot">Distribuicao OT</option>
+      <option value="ACC_IT" data-i18n="opt_vzone_acc_it">Acesso IT</option>
+      <option value="ACC_OT" data-i18n="opt_vzone_acc_ot">Acesso OT</option>
+    </select>
     <select data-filter="switch">$swOptionsHtml</select>
     <select data-filter="sev">
       <option value="" data-i18n="opt_sev_all">Todas severidades</option>
@@ -1611,23 +1781,44 @@ if (-not $vulnDbOk) {
       <option value="" data-i18n="opt_kev_all">Todos</option>
       <option value="1" data-i18n="opt_kev_only">Somente explorados (KEV)</option>
     </select>
-    <input type="search" data-filter="text" data-i18n-ph="ph_vuln" placeholder="Filtrar CVE, descricao, firmware...">
+    <input type="search" data-filter="text" data-i18n-ph="ph_vuln" placeholder="Filtrar CVE, descricao, firmware, local, zona...">
     <button type="button" class="btn-clear" data-i18n="btn_clear">Limpar</button>
     <span class="filter-info"></span>
   </div>
 
+  <h3 data-i18n="h3_vuln_devs">Resumo de Risco por Equipamento (clique na linha para filtrar os CVEs)</h3>
   <div class="tbl-wrap">
-    <table class="filterable">
+    <table class="filterable sortable" id="vuln-dev-table">
       <thead><tr>
-        <th data-i18n="vuln_th_dev">Equipamento</th>
-        <th data-i18n="vuln_th_fw">SO / Firmware</th>
-        <th>CVE</th>
-        <th data-i18n="vuln_th_cvss">CVSS</th>
-        <th>KEV</th>
-        <th>EPSS</th>
+        <th data-sort="device" data-i18n="vuln_th_dev">Equipamento / Local</th>
+        <th data-sort="zone" data-i18n="vuln_th_zone">Zona / Tipo</th>
+        <th data-sort="ip">IP</th>
+        <th data-sort="fw" data-i18n="vuln_th_fw">SO / Firmware</th>
+        <th data-sort="devcves" data-i18n="vuln_th_total">CVEs</th>
+        <th data-sort="crit" data-i18n="vuln_th_crit">Criticos</th>
+        <th data-sort="high" data-i18n="vuln_th_high">Altos</th>
+        <th data-sort="kevcount">KEV</th>
+        <th data-sort="cvss" data-i18n="vuln_th_maxcvss">Max CVSS</th>
+        <th data-sort="risk" data-i18n="vuln_th_risk">Risco</th>
+      </tr></thead>
+      <tbody>$(if ($dispositivos.Count -gt 0) { $vulnDevSb.ToString() } else { '<tr><td colspan="10" class="empty" data-i18n="empty_vulns">Nenhuma vulnerabilidade confirmada para os firmwares inventariados (ou firmware nao identificado).</td></tr>' })</tbody>
+    </table>
+  </div>
+
+  <h3 data-i18n="h3_vuln_details">Detalhe de Vulnerabilidades (CVEs)</h3>
+  <div class="tbl-wrap">
+    <table class="filterable sortable" id="vuln-detail-table">
+      <thead><tr>
+        <th data-sort="device" data-i18n="vuln_th_dev">Equipamento / Local</th>
+        <th data-sort="zone" data-i18n="vuln_th_zone">Zona / Tipo</th>
+        <th data-sort="fw" data-i18n="vuln_th_fw">SO / Firmware</th>
+        <th data-sort="cve">CVE</th>
+        <th data-sort="cvss" data-i18n="vuln_th_cvss">CVSS</th>
+        <th data-sort="kevcount">KEV</th>
+        <th data-sort="epss">EPSS</th>
         <th data-i18n="vuln_th_sum">Descricao</th>
       </tr></thead>
-      <tbody>$(if ($allVulns.Count -gt 0) { $vulnSb.ToString() } else { '<tr><td colspan="7" class="empty" data-i18n="empty_vulns">Nenhuma vulnerabilidade confirmada para os firmwares inventariados (ou firmware nao identificado).</td></tr>' })</tbody>
+      <tbody>$(if ($allVulns.Count -gt 0) { $vulnSb.ToString() } else { '<tr><td colspan="8" class="empty" data-i18n="empty_vulns">Nenhuma vulnerabilidade confirmada para os firmwares inventariados (ou firmware nao identificado).</td></tr>' })</tbody>
     </table>
   </div>
 "@
@@ -1814,8 +2005,35 @@ $html = @"
   .node-role-ext .node-box { stroke: #9333ea; stroke-dasharray: 4 2; }
   .node-role-ext .node-head { fill: #6b21a8; }
   .node-alert .node-box { stroke: #ef4444 !important; stroke-width: 2.5px; }
+  .node-group.node-cve-hit .node-box { fill: #3b0d12 !important; stroke: #ef4444 !important; stroke-width: 3.2px !important; }
+  .node-group.node-cve-hit .node-head { fill: #b91c1c !important; }
+  .node-group.node-cve-hit .node-title-txt { fill: #fff5f5 !important; }
+  .node-group.node-cve-hit .node-sub-txt { fill: #fca5a5 !important; }
+  .node-group.node-cve-hit .node-meta-txt { fill: #fecaca !important; }
+  .node-group.node-cve-kev .node-box { stroke: #ff2e2e !important; stroke-width: 3.8px !important; }
+  html[data-theme="light"] .node-group.node-cve-hit .node-box, html[data-theme="sand"] .node-group.node-cve-hit .node-box { fill: #fee2e2 !important; stroke: #dc2626 !important; }
+  html[data-theme="light"] .node-group.node-cve-hit .node-title-txt, html[data-theme="sand"] .node-group.node-cve-hit .node-title-txt { fill: #7f1d1d !important; }
+  html[data-theme="light"] .node-group.node-cve-hit .node-sub-txt, html[data-theme="sand"] .node-group.node-cve-hit .node-sub-txt { fill: #991b1b !important; }
+  html[data-theme="light"] .node-group.node-cve-hit .node-meta-txt, html[data-theme="sand"] .node-group.node-cve-hit .node-meta-txt { fill: #7f1d1d !important; }
+  .cve-pill rect { fill: #dc2626; stroke: #fca5a5; stroke-width: 1px; rx: 6px; }
+  .cve-pill.cve-kev rect { fill: #991b1b; stroke: #fef08a; stroke-width: 1.4px; }
+  .cve-pill text { fill: #ffffff; font-family: Consolas, monospace; font-size: 9.5px; font-weight: 700; }
   .node-group.selected .node-box, .node-group:hover .node-box { stroke: #eab308 !important; stroke-width: 3px; }
   .node-group.vlan-hit .node-box { stroke: #16a34a !important; stroke-width: 3px; }
+  .map-toolbar button.btn-cve-toggle { border-color: rgba(239,68,68,0.65); color: #fca5a5; font-weight: 700; }
+  html[data-theme="light"] .map-toolbar button.btn-cve-toggle, html[data-theme="sand"] .map-toolbar button.btn-cve-toggle { color: #b91c1c; }
+  .map-toolbar button.btn-cve-toggle.active-cve { background: #dc2626; color: #fff !important; border-color: #f87171; box-shadow: 0 0 0 2px rgba(239,68,68,0.35); }
+  .btn-insp-cve { margin-top: 8px; width: 100%; background: rgba(220,38,38,0.18); color: #fca5a5; border: 1px solid #ef4444; border-radius: 6px; padding: 6px 9px; font-size: 12px; font-weight: 700; cursor: pointer; }
+  html[data-theme="light"] .btn-insp-cve, html[data-theme="sand"] .btn-insp-cve { color: #b91c1c; }
+  .btn-insp-cve:hover { background: #dc2626; color: #fff; }
+  table.sortable th[data-sort] { cursor: pointer; user-select: none; }
+  table.sortable th[data-sort]:hover { color: var(--accent); }
+  table.sortable th[data-sort].sort-asc::after { content: " ▲"; font-size: 10px; color: var(--accent); }
+  table.sortable th[data-sort].sort-desc::after { content: " ▼"; font-size: 10px; color: var(--accent); }
+  tr.vuln-dev-row { cursor: pointer; }
+  tr.vuln-dev-row.selected-dev td { background: rgba(239,68,68,0.16) !important; }
+  .badge-ap { background: rgba(147,51,234,0.18); color: #a855f7; border: 1px solid rgba(168,85,247,0.5); }
+  html[data-theme="navy"] .badge-ap, html[data-theme="oled"] .badge-ap, html[data-theme="slate"] .badge-ap, html[data-theme="cyber"] .badge-ap { color: #d8b4fe; }
 
   .node-badge-txt { fill: #ffffff; font-size: 9.5px; font-weight: 700; letter-spacing: 0.4px; }
   .node-title-txt { fill: var(--node-title); font-size: 12px; font-weight: 700; }
@@ -2001,6 +2219,8 @@ $html = @"
         <label><input type="checkbox" id="chk-show-vlans" checked> <span data-i18n="chk_vlans">VLANs</span></label>
       </div>
 
+      <button type="button" id="btn-highlight-cves" class="btn-cve-toggle" data-i18n="btn_highlight_cves">Destacar CVEs</button>
+
       <select class="theme-select" data-theme-picker aria-label="Theme">
         <option value="navy" data-i18n="thm_navy">Tema: Azul Escuro (NOC)</option>
         <option value="oled" data-i18n="thm_oled">Tema: Escuro Preto (OLED)</option>
@@ -2040,6 +2260,7 @@ $html = @"
       <span><i class="dot" style="background:#0f766e;border:1px solid #2dd4bf"></i><span data-i18n="leg_acc_ot">Acesso OT / Industrial</span></span>
       <span><i class="dot" style="background:#581c87;border:1px solid #c084fc"></i><span data-i18n="leg_ext">Vizinho Externo / AP</span></span>
       <span><i class="dot" style="background:#1f1410;border:2px solid #f85149"></i><span data-i18n="leg_sw_alert">Com Alerta / Err-Disabled</span></span>
+      <span><i class="dot" style="background:#b91c1c;border:2px solid #fef08a"></i><span data-i18n="leg_cve">Com CVE (modo vermelho)</span></span>
     </div>
   </div>
 
@@ -2465,11 +2686,43 @@ $vulnBodyHtml
       opt_sev_all: "Todas severidades",
       opt_kev_all: "Todos",
       opt_kev_only: "Somente explorados (KEV)",
-      ph_vuln: "Filtrar CVE, descricao, firmware...",
-      vuln_th_dev: "Equipamento",
+      ph_vuln: "Filtrar CVE, descricao, firmware, local, zona...",
+      sort_risk: "Ordenar: Risco (KEV / CVSS)",
+      sort_cve_desc: "Ordenar: Mais CVEs",
+      sort_cve_asc: "Ordenar: Menos CVEs",
+      sort_cvss_desc: "Ordenar: Maior CVSS",
+      sort_epss_desc: "Ordenar: Maior EPSS",
+      sort_zone_group: "Ordenar: Tipo / Zona (FW/Core/IT/OT/AP)",
+      sort_device_asc: "Ordenar: Local / Equipamento (A-Z)",
+      sort_ip_asc: "Ordenar: IP",
+      sort_fw_asc: "Ordenar: SO / Firmware",
+      sort_cve_id_desc: "Ordenar: CVE ID (mais recente)",
+      opt_vzone_all: "Todas zonas / tipos",
+      opt_vzone_it: "IT (Rede Corporativa)",
+      opt_vzone_ot: "OT (Industrial)",
+      opt_vzone_core: "Core",
+      opt_vzone_fw: "Firewall / Gateway",
+      opt_vzone_ap: "AP / Wireless / Externo",
+      opt_vzone_dist_it: "Distribuicao IT",
+      opt_vzone_dist_ot: "Distribuicao OT",
+      opt_vzone_acc_it: "Acesso IT",
+      opt_vzone_acc_ot: "Acesso OT",
+      h3_vuln_devs: "Resumo de Risco por Equipamento (clique na linha para filtrar os CVEs)",
+      h3_vuln_details: "Detalhe de Vulnerabilidades (CVEs)",
+      vuln_th_dev: "Equipamento / Local",
+      vuln_th_zone: "Zona / Tipo",
       vuln_th_fw: "SO / Firmware",
+      vuln_th_total: "CVEs",
+      vuln_th_crit: "Criticos",
+      vuln_th_high: "Altos",
+      vuln_th_maxcvss: "Max CVSS",
+      vuln_th_risk: "Risco",
       vuln_th_cvss: "CVSS",
       vuln_th_sum: "Descricao",
+      btn_highlight_cves: "Destacar CVEs",
+      btn_view_dev_cves: "Ver CVEs deste equipamento ->",
+      tip_cves: "Vulnerabilidades (CVEs)",
+      leg_cve: "Com CVE (modo vermelho)",
       empty_vulns: "Nenhuma vulnerabilidade confirmada para os firmwares inventariados (ou firmware nao identificado).",
       tab_raw: "Dados Brutos (show)",
       kpi_switches: "Switches coletados",
@@ -2656,11 +2909,43 @@ $vulnBodyHtml
       opt_sev_all: "All severities",
       opt_kev_all: "All",
       opt_kev_only: "Exploited only (KEV)",
-      ph_vuln: "Filter CVE, description, firmware...",
-      vuln_th_dev: "Device",
+      ph_vuln: "Filter CVE, description, firmware, location, zone...",
+      sort_risk: "Sort: Risk (KEV / CVSS)",
+      sort_cve_desc: "Sort: Most CVEs",
+      sort_cve_asc: "Sort: Fewest CVEs",
+      sort_cvss_desc: "Sort: Highest CVSS",
+      sort_epss_desc: "Sort: Highest EPSS",
+      sort_zone_group: "Sort: Type / Zone (FW/Core/IT/OT/AP)",
+      sort_device_asc: "Sort: Location / Device (A-Z)",
+      sort_ip_asc: "Sort: IP",
+      sort_fw_asc: "Sort: OS / Firmware",
+      sort_cve_id_desc: "Sort: CVE ID (newest)",
+      opt_vzone_all: "All zones / types",
+      opt_vzone_it: "IT (Corporate Network)",
+      opt_vzone_ot: "OT (Industrial)",
+      opt_vzone_core: "Core",
+      opt_vzone_fw: "Firewall / Gateway",
+      opt_vzone_ap: "AP / Wireless / External",
+      opt_vzone_dist_it: "IT Distribution",
+      opt_vzone_dist_ot: "OT Distribution",
+      opt_vzone_acc_it: "IT Access",
+      opt_vzone_acc_ot: "OT Access",
+      h3_vuln_devs: "Risk Summary by Device (click a row to filter CVEs)",
+      h3_vuln_details: "Vulnerability Details (CVEs)",
+      vuln_th_dev: "Device / Location",
+      vuln_th_zone: "Zone / Type",
       vuln_th_fw: "OS / Firmware",
+      vuln_th_total: "CVEs",
+      vuln_th_crit: "Critical",
+      vuln_th_high: "High",
+      vuln_th_maxcvss: "Max CVSS",
+      vuln_th_risk: "Risk",
       vuln_th_cvss: "CVSS",
       vuln_th_sum: "Description",
+      btn_highlight_cves: "Highlight CVEs",
+      btn_view_dev_cves: "View CVEs for this device ->",
+      tip_cves: "Vulnerabilities (CVEs)",
+      leg_cve: "Vulnerable / CVE (red mode)",
       empty_vulns: "No confirmed vulnerabilities for the inventoried firmwares (or firmware not identified).",
       tab_raw: "Raw Output (show)",
       kpi_switches: "Collected switches",
@@ -2854,9 +3139,11 @@ $vulnBodyHtml
   var isDraggingAny = false;
   var selectedNodeId = null;
   var selectedEdgeId = null;
+  var highlightCves = false;
   var tooltipEl = document.getElementById('map-tooltip');
   var workspaceEl = document.getElementById('map-workspace');
   var btnTogglePanel = document.getElementById('btn-toggle-panel');
+  var btnHighlightCves = document.getElementById('btn-highlight-cves');
 
   function svgEl(tag, attrs) {
     var el = document.createElementNS(SVG_NS, tag);
@@ -3245,6 +3532,12 @@ $vulnBodyHtml
       ng.appendChild(sub);
       ng.appendChild(meta);
 
+      if (highlightCves && n.vulnCount > 0) {
+        var cveTxt = n.vulnCount + ' CVE' + (n.vulnKev > 0 ? (' · ' + n.vulnKev + ' KEV') : '');
+        var cvePill = makePill(cveTxt, NW - 66, -4, n.vulnKev > 0 ? 'cve-pill cve-kev' : 'cve-pill');
+        ng.appendChild(cvePill.el);
+      }
+
       ng.addEventListener('pointerenter', function (ev) {
         if (isDraggingAny) return;
         showNodeTooltip(n, ev);
@@ -3304,11 +3597,16 @@ $vulnBodyHtml
       var nd = nodeDomMap[nid];
       var g = nd.group;
       var vlanMatch = vlanFilter > 0 && (nd.data.vlanIds || []).indexOf(vlanFilter) !== -1;
+      var cveHit = highlightCves && (nd.data.vulnCount || 0) > 0;
+      var cveKev = cveHit && (nd.data.vulnKev || 0) > 0;
       g.classList.toggle('selected', nid === selectedNodeId);
       g.classList.toggle('vlan-hit', vlanMatch);
+      g.classList.toggle('node-cve-hit', cveHit);
+      g.classList.toggle('node-cve-kev', cveKev);
       var dim = false;
       if (hasSelection && !connectedNodes[nid]) dim = true;
-      if (!hasSelection && vlanFilter > 0 && !vlanMatch) dim = true;
+      else if (highlightCves && !cveHit) dim = true;
+      else if (!hasSelection && vlanFilter > 0 && !vlanMatch) dim = true;
       g.classList.toggle('dimmed', dim);
     });
 
@@ -3353,6 +3651,31 @@ $vulnBodyHtml
     if (!n.external) {
       addKv(inspBody, dict.lbl_ports, n.portsUp + '/' + n.portsTot + ' up (err-dis: ' + n.errDis + ')');
       addKv(inspBody, 'VLANs', (n.vlanIds && n.vlanIds.length) ? n.vlanIds.join(', ') : String(n.vlansCnt));
+    }
+    if (n.vulnCount > 0) {
+      var vh = document.createElement('h3');
+      vh.style.color = '#f87171';
+      vh.textContent = dict.tip_cves;
+      inspBody.appendChild(vh);
+      addKv(inspBody, 'CVEs', n.vulnCount + ' (Crit: ' + (n.vulnCrit || 0) + ' | High: ' + (n.vulnHigh || 0) + ' | KEV: ' + (n.vulnKev || 0) + ')');
+      addKv(inspBody, 'Max CVSS', String(n.vulnMaxCvss || '-'));
+      if (n.vulnTopCve) addKv(inspBody, 'Top CVE', n.vulnTopCve);
+      if (n.vulnOsFw) addKv(inspBody, 'Firmware', n.vulnOsFw);
+      var btnGoCve = document.createElement('button');
+      btnGoCve.type = 'button';
+      btnGoCve.className = 'btn-insp-cve';
+      btnGoCve.textContent = dict.btn_view_dev_cves;
+      btnGoCve.addEventListener('click', function () {
+        var vTabBtn = document.querySelector('.tab-btn[data-tab="tab-vulns"]');
+        if (vTabBtn) vTabBtn.click();
+        var vBar = document.querySelector('.filters[data-scope="tab-vulns"]');
+        if (vBar) {
+          var swSel = vBar.querySelector('[data-filter="switch"]');
+          if (swSel) swSel.value = n.id;
+          applyFilter(vBar);
+        }
+      });
+      inspBody.appendChild(btnGoCve);
     }
 
     var h = document.createElement('h3');
@@ -3511,6 +3834,10 @@ $vulnBodyHtml
       addTipCell(grid, 'CPU / Mem', ((n.cpu || '-') + ' | ' + (n.mem || '-')));
     } else if (n.vlanIds && n.vlanIds.length) {
       addTipCell(grid, 'VLANs', n.vlanIds.join(', '));
+    }
+    if (n.vulnCount > 0) {
+      addTipCell(grid, 'CVEs', n.vulnCount + ' (Crit: ' + (n.vulnCrit || 0) + ', KEV: ' + (n.vulnKev || 0) + ')');
+      addTipCell(grid, 'Max CVSS', String(n.vulnMaxCvss || '-'));
     }
     tooltipEl.appendChild(grid);
 
@@ -3762,8 +4089,17 @@ $vulnBodyHtml
   document.getElementById('sel-map-zone').addEventListener('change', function () { renderMap(); });
   document.getElementById('chk-show-ports').addEventListener('change', function () { renderMap(); });
   document.getElementById('chk-show-vlans').addEventListener('change', function () { renderMap(); });
+  if (btnHighlightCves) {
+    btnHighlightCves.addEventListener('click', function () {
+      highlightCves = !highlightCves;
+      btnHighlightCves.classList.toggle('active-cve', highlightCves);
+      renderMap();
+    });
+  }
   document.getElementById('btn-reset-layout').addEventListener('click', function () {
     spreadX = 1.0; spreadY = 1.0;
+    highlightCves = false;
+    if (btnHighlightCves) btnHighlightCves.classList.remove('active-cve');
     document.getElementById('rng-spread-x').value = '100';
     document.getElementById('rng-spread-y').value = '100';
     document.getElementById('sel-map-vlan').value = '';
@@ -3832,6 +4168,18 @@ $vulnBodyHtml
     });
   });
 
+  function matchZoneFilter(item, want) {
+    var z = (item.getAttribute('data-zone') || '').toUpperCase();
+    var r = (item.getAttribute('data-role') || '').toUpperCase();
+    var ap = item.getAttribute('data-ap') === '1';
+    if (want === 'IT') return z === 'IT' || r === 'DIST_IT' || r === 'ACC_IT';
+    if (want === 'OT') return z === 'OT' || r === 'DIST_OT' || r === 'ACC_OT';
+    if (want === 'CORE') return r === 'CORE' || z === 'CORE';
+    if (want === 'FIREWALL') return r === 'FIREWALL' || z === 'FIREWALL' || r === 'ROUTER';
+    if (want === 'AP') return ap || r === 'AP' || z === 'AP';
+    return r === want || z === want;
+  }
+
   function applyFilter(bar) {
     var scopeId = bar.getAttribute('data-scope');
     var scope = document.getElementById(scopeId);
@@ -3848,12 +4196,20 @@ $vulnBodyHtml
 
     var items = scope.querySelectorAll('table.filterable tbody tr[data-switch], details.raw-item');
     var shown = 0, total = items.length;
+    var devShown = 0, devTotal = 0, cveShown = 0, cveTotal = 0;
+    var isVulnScope = (scopeId === 'tab-vulns');
     items.forEach(function (item) {
+      var isDevRow = isVulnScope && item.classList.contains('vuln-dev-row');
+      if (isVulnScope) {
+        if (isDevRow) devTotal++; else cveTotal++;
+      }
       var ok = true;
       for (var fk in filters) {
         if (fk === 'switch') {
           var swMatch = (item.getAttribute('data-switch') === filters[fk]) || (item.getAttribute('data-peer') === filters[fk]);
           if (!swMatch) { ok = false; break; }
+        } else if (fk === 'zone') {
+          if (!matchZoneFilter(item, filters[fk])) { ok = false; break; }
         } else if (item.getAttribute('data-' + fk) !== filters[fk]) {
           ok = false; break;
         }
@@ -3862,14 +4218,116 @@ $vulnBodyHtml
         if ((item.textContent || '').toLowerCase().indexOf(textQuery) === -1) { ok = false; }
       }
       item.hidden = !ok;
-      if (ok) shown++;
+      if (isDevRow) item.classList.toggle('selected-dev', !!filters['switch'] && item.getAttribute('data-switch') === filters['switch']);
+      if (ok) {
+        shown++;
+        if (isVulnScope) {
+          if (isDevRow) devShown++; else cveShown++;
+        }
+      }
     });
 
     var info = bar.querySelector('.filter-info');
     if (info) {
-      info.textContent = I18N[currentLang].count_fmt(shown, total);
+      if (isVulnScope) {
+        info.textContent = (currentLang === 'en')
+          ? ('Showing ' + devShown + '/' + devTotal + ' dev · ' + cveShown + '/' + cveTotal + ' CVE(s)')
+          : ('Exibindo ' + devShown + '/' + devTotal + ' equip. · ' + cveShown + '/' + cveTotal + ' CVE(s)');
+      } else {
+        info.textContent = I18N[currentLang].count_fmt(shown, total);
+      }
     }
   }
+
+  // ==================== ORDENACAO DAS TABELAS DE CVEs ====================
+  function compareRowsByKey(a, b, key, dir) {
+    var numKeys = { devcves: 1, crit: 1, high: 1, kevcount: 1, cvss: 1, epss: 1, risk: 1, ip: 1, zone: 1 };
+    var cmp = 0;
+    if (numKeys[key]) {
+      var attr = key === 'ip' ? 'data-ipnum' : (key === 'zone' ? 'data-zoneord' : ('data-' + key));
+      var na = parseFloat(a.getAttribute(attr) || '0') || 0;
+      var nb = parseFloat(b.getAttribute(attr) || '0') || 0;
+      cmp = na - nb;
+    } else {
+      var aAttr = key === 'device' ? 'data-switch' : ('data-' + key);
+      var sa = (a.getAttribute(aAttr) || '').toLowerCase();
+      var sb = (b.getAttribute(aAttr) || '').toLowerCase();
+      cmp = sa.localeCompare(sb);
+    }
+    if (cmp === 0) {
+      var ra = parseFloat(a.getAttribute('data-risk') || '0') || 0;
+      var rb = parseFloat(b.getAttribute('data-risk') || '0') || 0;
+      cmp = rb - ra;
+      if (cmp === 0) {
+        cmp = (a.getAttribute('data-switch') || '').localeCompare(b.getAttribute('data-switch') || '');
+      }
+      return cmp;
+    }
+    return dir === 'asc' ? cmp : -cmp;
+  }
+
+  function sortTableElement(tbl, key, dir) {
+    if (!tbl) return;
+    var tbody = tbl.querySelector('tbody');
+    if (!tbody) return;
+    var rows = Array.prototype.slice.call(tbody.querySelectorAll('tr[data-switch]'));
+    if (rows.length < 2) return;
+    rows.sort(function (a, b) { return compareRowsByKey(a, b, key, dir); });
+    rows.forEach(function (r) { tbody.appendChild(r); });
+    tbl.querySelectorAll('thead th[data-sort]').forEach(function (th) {
+      th.classList.remove('sort-asc', 'sort-desc');
+      if (th.getAttribute('data-sort') === key) {
+        th.classList.add(dir === 'asc' ? 'sort-asc' : 'sort-desc');
+        th.setAttribute('data-sort-dir', dir);
+      } else {
+        th.removeAttribute('data-sort-dir');
+      }
+    });
+  }
+
+  var selVulnSort = document.getElementById('sel-vuln-sort');
+  if (selVulnSort) {
+    selVulnSort.addEventListener('change', function () {
+      var mode = selVulnSort.value;
+      var map = {
+        risk: { key: 'risk', dir: 'desc' },
+        cve_desc: { key: 'devcves', dir: 'desc' },
+        cve_asc: { key: 'devcves', dir: 'asc' },
+        cvss_desc: { key: 'cvss', dir: 'desc' },
+        epss_desc: { key: 'epss', dir: 'desc' },
+        zone_group: { key: 'zone', dir: 'asc' },
+        device_asc: { key: 'device', dir: 'asc' },
+        ip_asc: { key: 'ip', dir: 'asc' },
+        fw_asc: { key: 'fw', dir: 'asc' },
+        cve_id_desc: { key: 'cve', dir: 'desc' }
+      };
+      var spec = map[mode] || map.risk;
+      sortTableElement(document.getElementById('vuln-dev-table'), spec.key, spec.dir);
+      sortTableElement(document.getElementById('vuln-detail-table'), spec.key, spec.dir);
+    });
+  }
+
+  document.querySelectorAll('table.sortable thead th[data-sort]').forEach(function (th) {
+    th.addEventListener('click', function () {
+      var tbl = th.closest('table');
+      var key = th.getAttribute('data-sort');
+      var cur = th.getAttribute('data-sort-dir');
+      var nextDir = (cur === 'desc') ? 'asc' : ((cur === 'asc') ? 'desc' : ((key === 'device' || key === 'ip' || key === 'zone' || key === 'fw') ? 'asc' : 'desc'));
+      sortTableElement(tbl, key, nextDir);
+    });
+  });
+
+  document.querySelectorAll('tr.vuln-dev-row').forEach(function (row) {
+    row.addEventListener('click', function () {
+      var bar = document.querySelector('.filters[data-scope="tab-vulns"]');
+      if (!bar) return;
+      var swSel = bar.querySelector('[data-filter="switch"]');
+      if (!swSel) return;
+      var dev = row.getAttribute('data-switch') || '';
+      swSel.value = (swSel.value === dev) ? '' : dev;
+      applyFilter(bar);
+    });
+  });
 
   document.querySelectorAll('.filters').forEach(function (bar) {
     bar.querySelectorAll('[data-filter]').forEach(function (el) {

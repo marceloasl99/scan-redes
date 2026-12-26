@@ -150,10 +150,10 @@ Automatically consolidates `err-disabled` ports, error counters > 0 (CRC/FCS/Rcv
   7. `Logs` (Cisco severity 0–7, facility, deduplicated)
   8. `IPs, ARP & Security` (SVIs/L3, ARP table, SSH, port-security, ACLs, 802.1X, AAA)
   9. `Inventory & HW` (chassis, modules and SFPs with PID/VID/SN)
-  10. `Known Vulnerabilities (CVEs)` (firmware/CPE matches with CVSS, CISA KEV and FIRST EPSS context)
+  10. `Known Vulnerabilities (CVEs)` (risk summary by device + detailed CVE table, sortable by risk/CVEs/CVSS/EPSS/location/zone/IP/firmware, filterable by IT/OT/Core/Firewall/AP/severity/KEV, plus a **Highlight CVEs** red toggle button on the 2D map)
   11. `Raw Data (show)` (all collected blocks, searchable)
 - **CVE assessment:** optional and offline during report generation. Run `Update-CveDatabase.ps1` to download the NVD, CISA KEV and FIRST EPSS data into the gitignored `cve-db\` folder. The checked-in `CVEs-Cisco-Fortinet-2026-12-25.json` is a dated snapshot of the downloaded data. NVD keyword searches are not guaranteed exhaustive; the report's CPE/version matches are candidates, not proof that a specific model, enabled feature or configuration is affected. Cisco PSIRT and FortiGuard advisories are not queried directly.
-- **Example:** [English CVE-enabled report](docs/NetworkMap_CVE_EXAMPLE.html).
+- **Example:** [Interactive 2D IT/OT map with CVEs](docs/NetworkMap_EXAMPLE_IT_OT.html).
 - **Copilot-ready (3D):** embedded `<script type="application/json" id="topo-data">` block with nodes, layers, IT/OT zones, ports and VLANs.
 
 ---
