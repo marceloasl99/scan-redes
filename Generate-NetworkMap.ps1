@@ -140,6 +140,14 @@ function Get-SeverityInfo([int]$Sev) {
     }
 }
 
+# --- CVE database (opcional, 100% offline) ---
+$CveAnalyzerPath = Join-Path $PSScriptRoot "CveAnalyzer.ps1"
+if (Test-Path -LiteralPath $CveAnalyzerPath) { . $CveAnalyzerPath }
+$cveDb = $null
+if (Get-Command Get-CveDatabase -ErrorAction SilentlyContinue) {
+    $cveDb = Get-CveDatabase (Join-Path $PSScriptRoot "cve-db")
+}
+
 $PlantaFile = ConvertTo-SafeFileNameLocal $Planta
 if (-not $TxtPath) {
     $TxtPath = Join-Path $PSScriptRoot "Inventory_$PlantaFile.txt"
@@ -220,9 +228,12 @@ foreach ($b in $blocos) {
     if ($verTxt -match "(?i)(Cisco IOS[^\r\n]*)") { $versao = $Matches[1].Trim() }
     elseif ($verTxt -match "(?i)(Cisco Nexus[^\r\n]*)") { $versao = $Matches[1].Trim() }
     elseif ($verTxt -match '(?i)System image file is "([^"]+)"') { $versao = $Matches[1].Trim() }
+    elseif ($verTxt -match '(?im)^.*(FortiGate|FortiOS)[^\r\n]*$') { $versao = $Matches[0].Trim() }
+    elseif ($verTxt -match '(?im)^Version\s*:\s*([0-9][^\r\n]*)') { $versao = "FortiOS Version " + $Matches[1].Trim() }
 
     $modelo = ""
     if ($verTxt -match "(?im)^Model [Nn]umber\s*:\s*([^\r\n]+)") { $modelo = $Matches[1].Trim() }
+    elseif ($verTxt -match "(?im)^Model\s*:\s*([^\r\n]+)") { $modelo = $Matches[1].Trim() }
     elseif ($verTxt -match "(?im)^cisco\s+([A-Za-z0-9\-/]+)\s+\(") { $modelo = $Matches[1].Trim() }
 
     $serial = ""
@@ -1504,6 +1515,54 @@ foreach ($iv in $allInventory) {
     [void]$invSb.Append("<td><code>$(Html-Encode $iv.Pid)</code></td><td>$(Html-Encode $iv.Vid)</td><td><code>$(Html-Encode $iv.Serial)</code></td></tr>`n")
 }
 
+# ------------------------- Analise de vulnerabilidades (CVEs) -----------------
+$allVulns = New-Object System.Collections.Generic.List[object]
+$vulnDbOk = $false
+$vulnStats = @{ Devices = 0; Cves = 0; Crit = 0; High = 0; Kev = 0 }
+if ($cveDb -and $cveDb.Available) {
+    $vulnDbOk = $true
+    if (Get-Command Find-AllDeviceVulnerabilities -ErrorAction SilentlyContinue) {
+        foreach ($v in @(Find-AllDeviceVulnerabilities -Devices $dispositivos -Db $cveDb)) {
+            $allVulns.Add($v)
+        }
+    } else {
+        foreach ($d in $dispositivos) {
+            $vulnStats.Devices++
+            foreach ($v in @(Find-DeviceVulnerabilities -Device $d -Db $cveDb)) {
+                $allVulns.Add($v)
+            }
+        }
+    }
+    if ($vulnStats.Devices -eq 0) { $vulnStats.Devices = $dispositivos.Count }
+    $vulnStats.Cves = $allVulns.Count
+    $vulnStats.Crit = @($allVulns | Where-Object { $_.Cvss -ge 9.0 }).Count
+    $vulnStats.High = @($allVulns | Where-Object { $_.Cvss -ge 7.0 -and $_.Cvss -lt 9.0 }).Count
+    $vulnStats.Kev  = @($allVulns | Where-Object { $_.Kev -eq $true }).Count
+}
+
+# Aba 11: Vulnerabilidades (CVEs)
+$vulnSb = New-Object System.Text.StringBuilder
+foreach ($vv in ($allVulns | Sort-Object @{ Expression = { if ($null -ne $_.Cvss) { [double]$_.Cvss } else { 0.0 } }; Descending = $true }, Device, CveId)) {
+    $cvssVal = if ($null -ne $vv.Cvss) { "{0:N1}" -f $vv.Cvss } else { "-" }
+    $sevCss = switch ($vv.Severity) {
+        "CRITICAL" { "badge-crit" } "HIGH" { "badge-err" }
+        "MEDIUM"   { "badge-warn" } "LOW" { "badge-info" }
+        default    { "badge-muted" }
+    }
+    $kevTag = if ($vv.Kev) { "<span class='badge badge-crit' data-i18n='vuln_kev_yes'>KEV</span>" } else { "<span class='badge badge-muted'>-</span>" }
+    $epssPct = if ($vv.Epss -gt 0) { "{0:P1}" -f $vv.Epss } else { "-" }
+    $fwDisp  = "$($vv.OsFamily) $($vv.Firmware)"
+    $sumTxt  = [regex]::Replace([string]$vv.Summary, '\s+', ' ').Trim()
+    if ($sumTxt.Length -gt 200) { $sumTxt = $sumTxt.Substring(0, 200).TrimEnd() + "..." }
+    $kevAttr = if ($vv.Kev) { "1" } else { "0" }
+    [void]$vulnSb.Append("<tr data-switch=`"$(Html-Encode $vv.Device)`" data-sev=`"$(Html-Encode $vv.Severity)`" data-kev=`"$kevAttr`" data-cve=`"$(Html-Encode $vv.CveId)`">")
+    [void]$vulnSb.Append("<td>$(Html-Encode $vv.Device)</td><td><code>$(Html-Encode $fwDisp)</code></td>")
+    [void]$vulnSb.Append("<td><code>$(Html-Encode $vv.CveId)</code></td>")
+    [void]$vulnSb.Append("<td><span class='badge $sevCss'>$(Html-Encode $cvssVal)</span></td>")
+    [void]$vulnSb.Append("<td>$kevTag</td><td>$epssPct</td>")
+    [void]$vulnSb.Append("<td>$(Html-Encode $sumTxt)</td></tr>`n")
+}
+
 # Aba 10: Dados Brutos
 $rawSb = New-Object System.Text.StringBuilder
 foreach ($rb in $allRawBlocks) {
@@ -1529,7 +1588,50 @@ $plantaHtml   = Html-Encode $Planta
 $txtNomeHtml  = Html-Encode (Split-Path -Leaf $TxtPath)
 $genDateIso   = Get-Date -Format "yyyy-MM-dd HH:mm"
 $errTabClass  = if ($allErrors.Count -gt 0) { "tab-btn tab-alert" } else { "tab-btn" }
+$vulnTabClass = if ($vulnStats.Crit -gt 0 -or $vulnStats.Kev -gt 0) { "tab-btn tab-alert" } else { "tab-btn" }
 $htmlLangAttr = if ($Lang -eq "en") { "en" } else { "pt-BR" }
+$htmlTitle    = if ($Lang -eq "en") { "Network Map" } else { "Mapa de Rede" }
+
+$vulnBodyHtml = ""
+if (-not $vulnDbOk) {
+    $vulnBodyHtml = "<div class=`"vuln-warn`"><span data-i18n=`"vuln_no_db`">Base CVE local nao encontrada em <code>cve-db\</code>. Execute <code>Update-CveDatabase.ps1</code> uma vez para baixar NVD + CISA KEV + FIRST EPSS.</span></div>"
+} else {
+    $vulnBodyHtml = @"
+  <div class="filters" data-scope="tab-vulns">
+    <select data-filter="switch">$swOptionsHtml</select>
+    <select data-filter="sev">
+      <option value="" data-i18n="opt_sev_all">Todas severidades</option>
+      <option value="CRITICAL">CRITICAL</option>
+      <option value="HIGH">HIGH</option>
+      <option value="MEDIUM">MEDIUM</option>
+      <option value="LOW">LOW</option>
+      <option value="UNKNOWN">UNKNOWN</option>
+    </select>
+    <select data-filter="kev">
+      <option value="" data-i18n="opt_kev_all">Todos</option>
+      <option value="1" data-i18n="opt_kev_only">Somente explorados (KEV)</option>
+    </select>
+    <input type="search" data-filter="text" data-i18n-ph="ph_vuln" placeholder="Filtrar CVE, descricao, firmware...">
+    <button type="button" class="btn-clear" data-i18n="btn_clear">Limpar</button>
+    <span class="filter-info"></span>
+  </div>
+
+  <div class="tbl-wrap">
+    <table class="filterable">
+      <thead><tr>
+        <th data-i18n="vuln_th_dev">Equipamento</th>
+        <th data-i18n="vuln_th_fw">SO / Firmware</th>
+        <th>CVE</th>
+        <th data-i18n="vuln_th_cvss">CVSS</th>
+        <th>KEV</th>
+        <th>EPSS</th>
+        <th data-i18n="vuln_th_sum">Descricao</th>
+      </tr></thead>
+      <tbody>$(if ($allVulns.Count -gt 0) { $vulnSb.ToString() } else { '<tr><td colspan="7" class="empty" data-i18n="empty_vulns">Nenhuma vulnerabilidade confirmada para os firmwares inventariados (ou firmware nao identificado).</td></tr>' })</tbody>
+    </table>
+  </div>
+"@
+}
 
 # ------------------------- Monta documento HTML final -------------------------
 $html = @"
@@ -1539,7 +1641,7 @@ $html = @"
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
-<title>Mapa de Rede - $plantaHtml</title>
+<title>$htmlTitle - $plantaHtml</title>
 <style>
   /* ==================== 6 TEMAS COMPLETOS (HTML + SVG 2D) ==================== */
   :root, html[data-theme="navy"] {
@@ -1763,6 +1865,8 @@ $html = @"
   .filters button { background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 5px; padding: 6px 10px; cursor: pointer; font-size: 12px; }
   .filters button:hover { border-color: var(--accent); }
   .filter-info { color: var(--muted); font-size: 12px; margin-left: auto; }
+  .vuln-note { color: var(--muted); font-size: 12.5px; line-height: 1.55; margin: 4px 0 14px; max-width: 980px; }
+  .vuln-warn { background: rgba(210,153,34,0.12); border: 1px solid rgba(210,153,34,0.45); color: var(--text); border-radius: 8px; padding: 12px 16px; font-size: 13px; margin: 8px 0 14px; }
 
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(350px, 1fr)); gap: 11px; margin-top: 10px; }
   .card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
@@ -1846,6 +1950,7 @@ $html = @"
   <button class="tab-btn" data-tab="tab-logs"><span data-i18n="tab_logs">Logs</span> <span class="tab-count">$($allLogs.Count)</span></button>
   <button class="tab-btn" data-tab="tab-net"><span data-i18n="tab_net">IPs, ARP &amp; Seguranca</span> <span class="tab-count">$($allL3Intf.Count + $allArp.Count)</span></button>
   <button class="tab-btn" data-tab="tab-hw"><span data-i18n="tab_hw">Inventario &amp; HW</span> <span class="tab-count">$($allInventory.Count)</span></button>
+  <button class="$vulnTabClass" data-tab="tab-vulns"><span data-i18n="tab_vulns">Vulnerabilidades (CVEs)</span> <span class="tab-count">$($allVulns.Count)</span></button>
   <button class="tab-btn" data-tab="tab-raw"><span data-i18n="tab_raw">Dados Brutos (show)</span> <span class="tab-count">$($allRawBlocks.Count)</span></button>
 </nav>
 
@@ -2289,6 +2394,21 @@ $html = @"
   </div>
 </section>
 
+<!-- ===================== ABA 11: VULNERABILIDADES (CVEs) ===================== -->
+<section id="tab-vulns" class="tab-pane">
+  <div class="kpis">
+    <div class="kpi"><div class="kpi-val">$(if ($vulnDbOk) { $vulnStats.Devices } else { '-' })</div><div class="kpi-lbl" data-i18n="vuln_kpi_dev">Equipamentos analisados</div></div>
+    <div class="kpi"><div class="kpi-val">$(if ($vulnDbOk) { $vulnStats.Cves } else { '-' })</div><div class="kpi-lbl" data-i18n="vuln_kpi_cves">CVEs identificados</div></div>
+    <div class="kpi $(if ($vulnStats.Crit -gt 0) { 'kpi-err' })"><div class="kpi-val">$(if ($vulnDbOk) { $vulnStats.Crit } else { '-' })</div><div class="kpi-lbl" data-i18n="vuln_kpi_crit">CVSS >= 9.0</div></div>
+    <div class="kpi $(if ($vulnStats.Kev -gt 0) { 'kpi-err' })"><div class="kpi-val">$(if ($vulnDbOk) { $vulnStats.Kev } else { '-' })</div><div class="kpi-lbl" data-i18n="vuln_kpi_kev">Exploracao conhecida (KEV)</div></div>
+    <div class="kpi"><div class="kpi-val">$(if ($cveDb) { $cveDb.NvdTotal } else { '-' })</div><div class="kpi-lbl" data-i18n="vuln_kpi_db">CVEs na base local</div></div>
+  </div>
+
+  <p class="vuln-note"><span data-i18n="vuln_disclaimer">Analise baseada no cruzamento do firmware coletado via SSH com a base local de CVEs (NVD + CISA KEV + FIRST EPSS). A correspondencia de versao e conservadora, mas confirme a aplicabilidade de cada CVE no equipamento antes de tratar — algumas vulnerabilidades dependem de funcionalidades/servicos habilitados. Rode <code>Update-CveDatabase.ps1</code> periodicamente para atualizar a base.</span></p>
+
+$vulnBodyHtml
+</section>
+
 <!-- ===================== ABA 10: DADOS BRUTOS (SHOW) ===================== -->
 <section id="tab-raw" class="tab-pane">
   <div class="filters" data-scope="tab-raw">
@@ -2333,6 +2453,24 @@ $html = @"
       tab_logs: "Logs",
       tab_net: "IPs, ARP & Seguranca",
       tab_hw: "Inventario & HW",
+      tab_vulns: "Vulnerabilidades (CVEs)",
+      vuln_kpi_dev: "Equipamentos analisados",
+      vuln_kpi_cves: "CVEs identificados",
+      vuln_kpi_crit: "CVSS >= 9.0",
+      vuln_kpi_kev: "Exploracao conhecida (KEV)",
+      vuln_kpi_db: "CVEs na base local",
+      vuln_disclaimer: "Analise baseada no cruzamento do firmware coletado via SSH com a base local de CVEs (NVD + CISA KEV + FIRST EPSS). A correspondencia de versao e conservadora, mas confirme a aplicabilidade de cada CVE no equipamento antes de tratar — algumas vulnerabilidades dependem de funcionalidades/servicos habilitados. Rode Update-CveDatabase.ps1 periodicamente para atualizar a base.",
+      vuln_no_db: "Base CVE local nao encontrada em cve-db\\. Execute Update-CveDatabase.ps1 uma vez para baixar NVD + CISA KEV + FIRST EPSS.",
+      vuln_kev_yes: "Explorado (KEV)",
+      opt_sev_all: "Todas severidades",
+      opt_kev_all: "Todos",
+      opt_kev_only: "Somente explorados (KEV)",
+      ph_vuln: "Filtrar CVE, descricao, firmware...",
+      vuln_th_dev: "Equipamento",
+      vuln_th_fw: "SO / Firmware",
+      vuln_th_cvss: "CVSS",
+      vuln_th_sum: "Descricao",
+      empty_vulns: "Nenhuma vulnerabilidade confirmada para os firmwares inventariados (ou firmware nao identificado).",
       tab_raw: "Dados Brutos (show)",
       kpi_switches: "Switches coletados",
       kpi_links: "Interligacoes porta-a-porta",
@@ -2506,6 +2644,24 @@ $html = @"
       tab_logs: "Logs",
       tab_net: "IPs, ARP & Security",
       tab_hw: "Inventory & HW",
+      tab_vulns: "Vulnerabilities (CVEs)",
+      vuln_kpi_dev: "Devices analyzed",
+      vuln_kpi_cves: "CVEs identified",
+      vuln_kpi_crit: "CVSS >= 9.0",
+      vuln_kpi_kev: "Known exploited (KEV)",
+      vuln_kpi_db: "CVEs in local DB",
+      vuln_disclaimer: "Analysis based on matching collected firmware (via SSH) against the local CVE database (NVD + CISA KEV + FIRST EPSS). Version matching is conservative, but confirm each CVE's applicability on the device before acting — some vulnerabilities depend on enabled features/services. Run Update-CveDatabase.ps1 periodically to refresh the database.",
+      vuln_no_db: "Local CVE database not found in cve-db\\. Run Update-CveDatabase.ps1 once to download NVD + CISA KEV + FIRST EPSS.",
+      vuln_kev_yes: "Exploited (KEV)",
+      opt_sev_all: "All severities",
+      opt_kev_all: "All",
+      opt_kev_only: "Exploited only (KEV)",
+      ph_vuln: "Filter CVE, description, firmware...",
+      vuln_th_dev: "Device",
+      vuln_th_fw: "OS / Firmware",
+      vuln_th_cvss: "CVSS",
+      vuln_th_sum: "Description",
+      empty_vulns: "No confirmed vulnerabilities for the inventoried firmwares (or firmware not identified).",
       tab_raw: "Raw Output (show)",
       kpi_switches: "Collected switches",
       kpi_links: "Port-to-port links",

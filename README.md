@@ -18,7 +18,7 @@ Mapping an industrial site's network is usually a manual, error-prone chore: som
 - **Discover** which IPs in a defined range are alive and accept SSH logins (ping + login test).
 - **Collect** ~47 read-only `show` commands per switch — VLANs, trunks, EtherChannels, STP, CDP/LLDP neighbors, interfaces, errors, logs, hardware inventory, security and QoS — in parallel, 4 switches at a time.
 - **Report** everything into a single organized `Inventory_<SITE>.txt` per site.
-- **Visualize** the result as an interactive, offline, bilingual 2D topology map (`NetworkMap_<SITE>.html`) with 10 filterable tabs — ready to be handed to Copilot for refinement into a final 3D diagram.
+- **Visualize** the result as an interactive, offline, bilingual 2D topology map (`NetworkMap_<SITE>.html`) with 11 filterable tabs — ready to be handed to Copilot for refinement into a final 3D diagram.
 
 It was built for environments where **you only have read permission**, **you cannot install software**, and **every action must be transparent** — no exploits, no third-party binaries, no obfuscation.
 
@@ -45,7 +45,7 @@ Fully **read-only** and **installs nothing on Windows** — it uses only native 
 
 - `Switches_Alive_<PLANT>.csv` — scan results (ping + SSH login check per IP)
 - `Inventory_<SITE>.txt` — consolidated report organized per switch
-- `NetworkMap_<SITE>.html` — **interactive offline 2D map, bilingual (`PT-BR | EN`)** with 6 themes, 10 filterable tabs, 2x mouse-over tooltip, and an embedded JSON topology graph (`#topo-data`) ready for **Copilot** to refine into a final 3D diagram.
+- `NetworkMap_<SITE>.html` — **interactive offline 2D map, bilingual (`PT-BR | EN`)** with 6 themes, 11 filterable tabs, 2x mouse-over tooltip, and an embedded JSON topology graph (`#topo-data`) ready for **Copilot** to refine into a final 3D diagram.
 
 ---
 
@@ -66,7 +66,7 @@ Collect-Network.ps1 ──► sites\<NAME>\config.ps1  (one per plant/site)
       │              └──► Inventory_<SITE>.txt
       │
       └── 🗺️  STEP 3 — Map:  Generate-NetworkMap.ps1
-                     └──► NetworkMap_<SITE>.html  (offline, PT-BR/EN, 10 tabs)
+                     └──► NetworkMap_<SITE>.html  (offline, PT-BR/EN, 11 tabs)
 ```
 
 Everything runs on **native Windows binaries only** (`ssh.exe` + `csc.exe`, both Microsoft-signed). The SSH password is asked **once**, kept only in memory, and wiped in a `finally` block. Each site gets its own folder with its own `known_hosts` — nothing touches `%USERPROFILE%\.ssh`.
@@ -140,7 +140,7 @@ Automatically consolidates `err-disabled` ports, error counters > 0 (CRC/FCS/Rcv
 - **6 complete themes** (adapting page, map background, SVG boxes, badges and tooltip):
   `Dark Navy (NOC)` · `OLED Black` · `Graphite Dark Gray` · `Industrial OT Dark` · `Light White` · `Soft Light Gray`
 - **Bilingual (`PT-BR | EN`):** instant language switch for the whole UI via the header selector (or `-Lang pt|en` parameter).
-- **10 filterable tabs:**
+- **11 filterable tabs:**
   1. `2D Map & Links` (2D Canvas + Inspector + Port-to-Port Matrix + Cards)
   2. `Paths, Routes & STP` (`show ip route`, `spanning-tree root`, CDP/LLDP neighbors)
   3. `VLANs` (consolidated plant map + per-switch detail)
@@ -150,7 +150,10 @@ Automatically consolidates `err-disabled` ports, error counters > 0 (CRC/FCS/Rcv
   7. `Logs` (Cisco severity 0–7, facility, deduplicated)
   8. `IPs, ARP & Security` (SVIs/L3, ARP table, SSH, port-security, ACLs, 802.1X, AAA)
   9. `Inventory & HW` (chassis, modules and SFPs with PID/VID/SN)
-  10. `Raw Data (show)` (all collected blocks, searchable)
+  10. `Known Vulnerabilities (CVEs)` (firmware/CPE matches with CVSS, CISA KEV and FIRST EPSS context)
+  11. `Raw Data (show)` (all collected blocks, searchable)
+- **CVE assessment:** optional and offline during report generation. Run `Update-CveDatabase.ps1` to download the NVD, CISA KEV and FIRST EPSS data into the gitignored `cve-db\` folder. The checked-in `CVEs-Cisco-Fortinet-2026-12-25.json` is a dated snapshot of the downloaded data. NVD keyword searches are not guaranteed exhaustive; the report's CPE/version matches are candidates, not proof that a specific model, enabled feature or configuration is affected. Cisco PSIRT and FortiGuard advisories are not queried directly.
+- **Example:** [English CVE-enabled report](docs/NetworkMap_CVE_EXAMPLE.html).
 - **Copilot-ready (3D):** embedded `<script type="application/json" id="topo-data">` block with nodes, layers, IT/OT zones, ports and VLANs.
 
 ---
@@ -192,6 +195,15 @@ powershell -File .\Generate-NetworkMap.ps1 -Planta "HQ" -TxtPath ".\sites\HQ\Inv
 powershell -File .\Generate-NetworkMap.ps1 -Planta "HQ" -TxtPath ".\sites\HQ\Inventory_HQ.txt" -Lang en
 ```
 
+### 🛡️ Refresh the optional CVE database
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\Update-CveDatabase.ps1
+powershell -File .\Generate-NetworkMap.ps1 -Planta "HQ" -TxtPath ".\sites\HQ\Inventory_HQ.txt" -Lang en
+```
+
+The database updater requires internet access. HTML generation and CVE matching use the local database and do not query or probe network devices.
+
 ### 🧱 FortiGate collection (manual)
 
 In [FortiGate-CLI-Commands.txt](FortiGate-CLI-Commands.txt), **all explanatory text is at the top** and below the `COMANDOS` line there are **111 pure read-only commands** (`get`/`show`/`diagnose`, no `config`, no `debug`, no comments or placeholders) — ready to copy/paste into the CLI with session logging enabled on the SSH client.
@@ -224,7 +236,7 @@ In [FortiGate-CLI-Commands.txt](FortiGate-CLI-Commands.txt), **all explanatory t
 | [AskPass.cs](AskPass.cs) | Open-source (18 lines) `SSH_ASKPASS` helper source (only prints `SN_SSH_PASS`) |
 | [Scan-Switches.ps1](Scan-Switches.ps1) | Individual Step 1: ping + SSH test → `Switches_Alive_<PLANT>.csv` |
 | [Collect-SwitchInfo.ps1](Collect-SwitchInfo.ps1) | Individual Step 2: sequential collection → `Inventory_<SITE>.txt` + HTML |
-| [Generate-NetworkMap.ps1](Generate-NetworkMap.ps1) | Offline interactive 2D map generator (`PT-BR / EN`, 6 themes, 10 tabs, 2x tooltip) |
+| [Generate-NetworkMap.ps1](Generate-NetworkMap.ps1) | Offline interactive 2D map generator (`PT-BR / EN`, 6 themes, 11 tabs, 2x tooltip, optional offline CVE matching) |
 | [FortiGate-CLI-Commands.txt](FortiGate-CLI-Commands.txt) | 111 pure read-only CLI commands for manual FortiGate collection |
 | [sites/EXAMPLE_A/config.ps1](sites/EXAMPLE_A/config.ps1) | Per-site configuration template |
 | [README-Detailed.md](README-Detailed.md) | Full technical documentation (14 sections: decisions, constraints, architecture, troubleshooting, roadmap) |

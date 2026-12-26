@@ -9,3 +9,7 @@ Switches_Alive_*.csv
 Inventory_*.txt
 NetworkMap_*.html
 !docs/NetworkMap_EXAMPLE_IT_OT.html
+!docs/NetworkMap_CVE_EXAMPLE.html
+
+# Local CVE database (downloaded by Update-CveDatabase.ps1 - large, refreshable)
+cve-db/

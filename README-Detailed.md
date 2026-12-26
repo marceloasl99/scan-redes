@@ -85,7 +85,7 @@ execution — useful to test a single site in isolation.
 | `AskPass.exe` | **Generated** after confirmation (gitignored); local unsigned executable, compiled by Microsoft `csc.exe` |
 | `Scan-Switches.ps1` | Individual Step 1: ping + SSH handshake per IP → CSV |
 | `Collect-SwitchInfo.ps1` | Individual Step 2: sequential collection (read-only allowlist) → TXT + in-process HTML |
-| `Generate-NetworkMap.ps1` | Parses the TXT and generates the offline interactive bilingual (**PT-BR / EN**) 2D HTML inside the site folder (`-OutputDir`, `-Lang pt\|en`): hierarchical 2D canvas **without overlap**, **6 themes** (Dark Navy, OLED Black, Graphite Dark Gray, Industrial OT Dark, Light White, Soft Light Gray), cursor-anchored scroll zoom, floating mouse-over tooltip (switch data + ports + VLANs), option to hide the right panel for fullscreen (F11), lateral drag-and-drop, VLAN highlighting, `#topo-data` JSON for Copilot and 10 filterable tabs |
+| `Generate-NetworkMap.ps1` | Parses the TXT and generates the offline interactive bilingual (**PT-BR / EN**) 2D HTML inside the site folder (`-OutputDir`, `-Lang pt\|en`): hierarchical 2D canvas **without overlap**, **6 themes** (Dark Navy, OLED Black, Graphite Dark Gray, Industrial OT Dark, Light White, Soft Light Gray), cursor-anchored scroll zoom, floating mouse-over tooltip (switch data + ports + VLANs), option to hide the right panel for fullscreen (F11), lateral drag-and-drop, VLAN highlighting, `#topo-data` JSON for Copilot, 11 filterable tabs, and optional offline CVE matching |
 | `FortiGate-CLI-Commands.txt` | Read-only FortiGate CLI commands for **manual** collection (no `config`/`debug`) |
 | `known_hosts` | **Generated** locally inside each site folder (gitignored); avoids touching `%USERPROFILE%\.ssh\known_hosts` |
 | `sites\<NAME>\config.ps1` | Per-site config: `$Planta`, `$IpInicio`, `$IpFim`, `$SshPort`, optional `$IpsColetar`/`$Comandos` |
@@ -300,6 +300,12 @@ Double-click Run-Collection.bat
 - `Switches_Alive_<SITE>.csv`
 - `Inventory_<SITE>.txt`
 - `NetworkMap_<SITE>.html`
+
+### Optional CVE report
+
+Run `Update-CveDatabase.ps1` once, or periodically, to download NVD keyword-search results, CISA KEV and FIRST EPSS data into the local, gitignored `cve-db\` directory. The generated HTML then adds a `Known Vulnerabilities (CVEs)` tab with firmware/CPE matches, CVSS, known-exploitation status and EPSS scores. Report generation uses this local data and does not query devices.
+
+These are potential matches, not confirmation that an exact hardware model, enabled feature or configuration is affected. NVD keyword searches are not guaranteed exhaustive, and Cisco PSIRT/FortiGuard advisories are not queried directly. Review vendor advisories before remediation.
 
 ### Next step (outside the script)
 
